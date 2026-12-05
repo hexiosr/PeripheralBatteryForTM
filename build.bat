@@ -63,7 +63,9 @@ if not defined KITVER (
 set "MSVCROOT=%VSROOT%\VC\Tools\MSVC\%MSVCVER%"
 set "INCLUDE=%MSVCROOT%\include;%KITROOT%\Include\%KITVER%\ucrt;%KITROOT%\Include\%KITVER%\shared;%KITROOT%\Include\%KITVER%\um"
 set "LIB=%MSVCROOT%\lib\x64;%KITROOT%\Lib\%KITVER%\ucrt\x64;%KITROOT%\Lib\%KITVER%\um\x64"
-set "PATH=%MSVCROOT%\bin\Hostx64\x64;%PATH%"
+rem rc.exe / dumpbin.exe live in the SDK and MSVC bin folders: without them on
+rem PATH the resource step fails with "'rc' is not recognized"
+set "PATH=%MSVCROOT%\bin\Hostx64\x64;%KITROOT%\bin\%KITVER%\x64;%PATH%"
 
 set ROOT=%~dp0
 if not exist "%ROOT%out" mkdir "%ROOT%out"
@@ -71,7 +73,9 @@ cd /d "%ROOT%out"
 
 echo.
 echo == [1/3] Build plugin DLL ==
-cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /O2 /MD /W3 ^
+rem /MT: link the CRT statically. With /MD the DLL needs MSVCP140.dll and
+rem VCRUNTIME140*.dll, which are not guaranteed to exist on the target machine.
+cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /O2 /MT /W3 ^
     /I"%ROOT%src\common" /I"%ROOT%src\keyboard" /I"%ROOT%src\mouse" ^
     /I"%ROOT%src\dualsense" /I"%ROOT%src\g7" /I"%ROOT%src\logitech" /I"%ROOT%src\plugin" ^
     "%ROOT%src\keyboard\KeyboardDevice.cpp" ^
@@ -103,7 +107,7 @@ link /nologo /DLL /OUT:PeripheralBattery.dll /SUBSYSTEM:WINDOWS ^
     G7Device.obj G7Reader.obj LogitechDevice.obj LogitechReader.obj ^
     PluginConfig.obj ^
     PeripheralItem.obj Plugin.obj dllmain.obj Plugin.res ^
-    kernel32.lib user32.lib gdi32.lib gdiplus.lib setupapi.lib hid.lib ucrt.lib uuid.lib comdlg32.lib
+    kernel32.lib user32.lib gdi32.lib gdiplus.lib setupapi.lib hid.lib uuid.lib comdlg32.lib
 if errorlevel 1 exit /b 1
 
 echo.

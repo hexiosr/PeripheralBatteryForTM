@@ -1,6 +1,6 @@
 #include "Plugin.h"
 #include "PluginConfig.h"
-#include "Version.h"
+#include "VersionCheck.h" // 版本宏 + 一致性断言（Version.h 只有宏，供 rc 使用）
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>

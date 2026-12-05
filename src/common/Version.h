@@ -6,30 +6,16 @@
 //   C++：L"" PB_VERSION_STRING 得到宽字符串，用于 GetInfo(TMI_VERSION)
 //   RC ：PB_VERSION_MAJOR/MINOR/PATCH 填 FILEVERSION，
 //        PB_VERSION_STRING 填 VALUE "FileVersion"
-// 改版本只动下面四行；数字与字符串不一致会直接编译失败。
+//
+// 本文件只放宏：rc.exe 的预处理器不认识 constexpr / # 字符串化，
+// 扫到会报 RC4093。数字与字符串的一致性断言放在 VersionCheck.h，
+// 由 C++ 源文件包含，编译期同样会拦下不一致。
+//
+// 改版本只动下面四行。
 // ============================================================
 #define PB_VERSION_MAJOR 0
 #define PB_VERSION_MINOR 1
 #define PB_VERSION_PATCH 0
 #define PB_VERSION_STRING "0.1.0"
-
-#ifdef __cplusplus
-// 编译期校验：PB_VERSION_STRING 必须等于三个数字拼出来的字符串
-// （C++11 constexpr，单条 return，递归比较字符数组）
-#define PB_STR_INNER(x) #x
-#define PB_STR(x) PB_STR_INNER(x)
-
-constexpr bool PBVersionCharsMatch(const char* a, const char* b)
-{
-    return *a == *b && (*a == '\0' || PBVersionCharsMatch(a + 1, b + 1));
-}
-
-static_assert(PBVersionCharsMatch(PB_VERSION_STRING,
-                                  PB_STR(PB_VERSION_MAJOR) "." PB_STR(PB_VERSION_MINOR) "." PB_STR(PB_VERSION_PATCH)),
-              "Version.h: PB_VERSION_STRING 与 MAJOR/MINOR/PATCH 不一致");
-
-#undef PB_STR
-#undef PB_STR_INNER
-#endif
 
 #endif // PB_VERSION_H
