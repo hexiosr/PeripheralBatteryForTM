@@ -48,7 +48,7 @@ static_assert(sizeof(kDeviceMeta) / sizeof(kDeviceMeta[0]) == kDeviceCount,
 // 全部取消勾选：条目不能真的消失，否则任务栏上没有点击区域，右键进不来设置
 static const wchar_t* const kPlaceholderText = L"外设电量";
 static const wchar_t* const kPlaceholderTip =
-    L"四台设备都未勾选，电量暂不显示。\n右键打开「显示设置」重新勾选。";
+    L"所有设备都未勾选，电量暂不显示。\n右键打开「显示设置」重新勾选。";
 
 Plugin Plugin::m_instance;
 
@@ -272,7 +272,7 @@ static void AppendUpdatedAgo(const BatterySnapshot& snap, std::wstring& out)
 }
 
 // 悬停提示为一行式：图标 型号：状态 · 更新时间
-// 四类设备的提示格式一致，只有图标不同，图标由 kDeviceMeta 传入
+// 各设备的提示格式一致，只有图标不同，图标由 kDeviceMeta 传入
 void Plugin::BuildTooltip(const std::wstring& label, const wchar_t* icon, const BatterySnapshot& snap,
                           bool volt_percent, std::wstring& out)
 {
@@ -544,11 +544,11 @@ void Plugin::DlgRestoreDefault()
 }
 
 // ============ 选项设置对话框（Win11 风格自绘） ============
-// 第一行：左「设备」（白色复选列表 + 上移 / 下移 / 改名）、
-//         右「布局」（全局：设备间距 / 左右边距 / 显示分隔线），两组等高
-// 第二、三行：2×2 四张设备卡片，每张卡 = 该设备的刷新策略（上半）+ 该设备自己的外观
-//         （下半：阈值、数字缩放、环距、三档配色、百分号、无数据文案）
-// 底部：恢复默认（左，连同顺序与勾选一起还原）/ 确定 / 应用 / 取消（右对齐）
+// 左卡片「设备」：白色复选列表（勾选 = 任务栏显示）+ 上移 / 下移 + 双击改名
+// 右卡片「详情」：当前设备名（可就地改名）+ 「外观 / 刷新策略」两个页签
+//   外观：阈值、数字缩放、环距、三档配色、百分号 / 电量环、无数据文案
+//   刷新：该设备自己的各项时间间隔
+// 底部：全局布局（设备间距 / 左右边距 / 分隔线）→ 恢复默认 / 确定 / 应用 / 取消
 // 按钮自绘（圆角、悬停/按下态，默认按钮主题蓝）；Win11 下窗口圆角
 // 所有文本按当前 DPI 与实际字体度量排版，字体放大不会裁切。
 
@@ -776,7 +776,7 @@ int g_rename_dev = -1;  // 正在改名的设备，-1 表示没有
 HWND g_name_edit = nullptr;
 HFONT g_list_font = nullptr;
 
-// 四台都取消勾选时任务栏只剩占位项，设备卡片下方给出提示，免得被当成插件失效
+// 全部取消勾选时任务栏只剩占位项，设备卡片下方给出提示，免得被当成插件失效
 const wchar_t* const kWarnAllUnchecked = L"全部未勾选，\n任务栏只剩占位项";
 // 改名进行中占用同一位置，说明当前状态和如何结束
 const wchar_t* const kRenameHint = L"输入新名称，回车确认；\nEsc 放弃改名";
@@ -1154,7 +1154,7 @@ int SecFromMs(int ms)
 }
 
 // 配色块：一个自绘按钮，底色就是当前颜色，点一下弹系统颜色选择器。
-// 下标 = 设备 * kColorCount + slot；四台设备各存一份，同屏只有当前设备的 6 个可见。
+// 下标 = 设备 * kColorCount + slot；每台设备各存一份，同屏只有当前设备的 6 个可见。
 constexpr int kChipCount = kDeviceCount * kColorCount;
 
 COLORREF g_chip_color[kChipCount] = {};

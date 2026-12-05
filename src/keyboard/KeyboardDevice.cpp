@@ -1,6 +1,7 @@
 #include "KeyboardDevice.h"
-#include "HidApi.h"
 #include <setupapi.h>
+#include <hidsdi.h>
+#include <hidpi.h>
 #include <vector>
 #include <cstring>
 
@@ -42,7 +43,8 @@ bool KeyboardDevice::Open(const std::wstring& device_path)
     }
 
     // ---- 通过 SetupAPI 枚举 HID 设备接口 ----
-    GUID hid_guid = GUID_DEVINTERFACE_HID;
+    GUID hid_guid{};
+    HidD_GetHidGuid(&hid_guid);
     HDEVINFO dev_info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr,
                                              DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (dev_info == INVALID_HANDLE_VALUE)

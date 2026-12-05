@@ -35,10 +35,13 @@ G7 Pro 只有 4 档，精确值走未公开的私有协议。罗技只报电压�
 
 ## 构建
 
+用 Visual Studio 的「使用 C++ 的桌面开发」工作负载（含 Windows SDK），然后运行：
+
 ```
-build.bat          :: Visual Studio + Windows SDK
-build-mingw.bat    :: MinGW-w64
+build.bat
 ```
+
+产物在 `out\PeripheralBattery.dll`。
 
 ## License
 

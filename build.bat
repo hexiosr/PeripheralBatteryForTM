@@ -1,12 +1,12 @@
 @echo off
 rem ============================================================
 rem PeripheralBattery - build script
-rem MCHOSE G87 keyboard + A5 Ultra mouse + G7 Pro + DualSense battery display plugin for TrafficMonitor
-rem (one DLL, one display item: peripheralBattery - keyboard/mouse/gamepad combined)
+rem Battery display plugin for TrafficMonitor: keyboard, mouse, gamepad
+rem and Logitech HID++ mice, combined into one taskbar item.
 rem
 rem Requirements:
 rem   Visual Studio with "Desktop development with C++"
-rem   Windows 10/11 SDK (installed together with VS by default)
+rem   (Windows 10/11 SDK is installed together with that workload)
 rem
 rem Usage:
 rem   Run `build.bat` from any shell. Outputs go to .\out\
@@ -19,14 +19,18 @@ set "VCVARS="
 if exist "%VSWHERE%" (
     for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do set "VSROOT=%%i"
 )
-if not defined VSROOT set "VSROOT=C:\Program Files\Microsoft Visual Studio\18\Community"
-if exist "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
-if not defined VCVARS (
-    if exist "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+if not defined VSROOT (
+    for %%d in (
+        "%ProgramFiles(x86)%\Microsoft Visual Studio\18\BuildTools"
+        "%ProgramFiles(x86)%\Microsoft Visual Studio\18\Community"
+        "%ProgramFiles%\Microsoft Visual Studio\2022\Community"
+        "%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools"
+        "%ProgramFiles%\Microsoft Visual Studio\2019\Community"
+    ) do (
+        if not defined VSROOT if exist "%%~d\VC\Auxiliary\Build\vcvars64.bat" set "VSROOT=%%~d"
+    )
 )
-if not defined VCVARS (
-    if exist "C:\Program Files\Microsoft Visual Studio\2019\Community\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=C:\Program Files\Microsoft Visual Studio\2019\Community\VC\Auxiliary\Build\vcvars64.bat"
-)
+if defined VSROOT if exist "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
 if not defined VCVARS (
     echo [ERROR] vcvars64.bat not found.
     echo         Install Visual Studio with the "Desktop development with C++" workload,
@@ -75,7 +79,9 @@ echo.
 echo == [1/3] Build plugin DLL ==
 rem /MT: link the CRT statically. With /MD the DLL needs MSVCP140.dll and
 rem VCRUNTIME140*.dll, which are not guaranteed to exist on the target machine.
-cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /O2 /MT /W3 ^
+rem /Gy /Gw keep every function / data item in its own section so the linker
+rem can drop the unused ones (/OPT:REF) and fold duplicates (/OPT:ICF).
+cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MT /Gy /Gw /W3 ^
     /I"%ROOT%src\common" /I"%ROOT%src\keyboard" /I"%ROOT%src\mouse" ^
     /I"%ROOT%src\dualsense" /I"%ROOT%src\g7" /I"%ROOT%src\logitech" /I"%ROOT%src\plugin" ^
     "%ROOT%src\keyboard\KeyboardDevice.cpp" ^
@@ -100,7 +106,7 @@ rem Version.h lives in src\common: add it to the rc include path as well
 rc /nologo /I "%ROOT%src\plugin" /I "%ROOT%src\common" /fo "%ROOT%out\Plugin.res" "%ROOT%src\plugin\Plugin.rc"
 if errorlevel 1 exit /b 1
 
-link /nologo /DLL /OUT:PeripheralBattery.dll /SUBSYSTEM:WINDOWS ^
+link /nologo /DLL /OUT:PeripheralBattery.dll /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /INCREMENTAL:NO ^
     KeyboardDevice.obj KeyboardReader.obj ^
     MouseDevice.obj MouseReader.obj ^
     DualSenseDevice.obj DualSenseReader.obj ^

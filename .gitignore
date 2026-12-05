@@ -1,7 +1,5 @@
 # 构建输出
 out/
-out-mingw/
-*.o
 *.obj
 *.res
 *.dll

@@ -1,6 +1,7 @@
 #include "DualSenseDevice.h"
-#include "HidApi.h"
 #include <setupapi.h>
+#include <hidsdi.h>
+#include <hidpi.h>
 #include <cwctype>
 #include <string>
 #include <vector>
@@ -68,7 +69,8 @@ static bool PathLooksLikeDualSense(const std::wstring& path)
 // 只会对候选路径 CreateFile，取到路径后立刻关句柄，不持有。
 static bool FindDualSensePath(std::wstring& out)
 {
-    GUID hid_guid = GUID_DEVINTERFACE_HID;
+    GUID hid_guid{};
+    HidD_GetHidGuid(&hid_guid);
     HDEVINFO dev_info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr,
                                              DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (dev_info == INVALID_HANDLE_VALUE)

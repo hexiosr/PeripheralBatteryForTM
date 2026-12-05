@@ -5,13 +5,9 @@
 #include <vector>
 #include <cwctype>
 
-// hidclass.h 只声明了这个 GUID，这里给一份定义，免得依赖 INITGUID
-static const GUID kHidInterfaceGuid = { 0x4D1E55B2, 0xF16F, 0x11CF,
-                                        { 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30 } };
-
 namespace {
 
-constexpr BYTE kReportLong = 0x11;      // HID++ 长报文
+constexpr BYTE kReportLong = 0x11;       // HID++ 长报文
 constexpr WORD kFeatureVoltage = 0x1000; // BATTERY_VOLTAGE
 
 // 请求前把积压的输入帧读掉，避免把上一条响应当成这一次的
@@ -65,7 +61,10 @@ bool LogitechDevice::Open()
 {
     Close();
 
-    HDEVINFO info = SetupDiGetClassDevsW(&kHidInterfaceGuid, nullptr, nullptr,
+    GUID hid_guid{};
+    HidD_GetHidGuid(&hid_guid);
+
+    HDEVINFO info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr,
                                          DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (info == INVALID_HANDLE_VALUE)
         return false;
@@ -73,7 +72,7 @@ bool LogitechDevice::Open()
     bool opened = false;
     SP_DEVICE_INTERFACE_DATA ifd{};
     ifd.cbSize = sizeof(ifd);
-    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(info, nullptr, &kHidInterfaceGuid, i, &ifd); ++i)
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(info, nullptr, &hid_guid, i, &ifd); ++i)
     {
         DWORD needed = 0;
         SetupDiGetDeviceInterfaceDetailW(info, &ifd, nullptr, 0, &needed, nullptr);

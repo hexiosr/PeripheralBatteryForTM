@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================
 // PluginConfig.h —— 玩家可自定义的运行参数（存 PeripheralBattery.ini）
-//  - RefreshConfig：四类设备的刷新 / 休眠判定间隔（毫秒）      [Advanced]
+//  - RefreshConfig：各设备的刷新 / 休眠判定间隔（毫秒）      [Advanced]
 //  - LayoutConfig ：全局布局（设备间距 / 左右边距 / 分隔线）    [Advanced]
 //  - DeviceStyle  ：每台设备独立的外观（阈值 / 配色 / 缩放 /
 //                   环与数字间距 / 百分号 / 空状态文案）       [Appearance<N>]

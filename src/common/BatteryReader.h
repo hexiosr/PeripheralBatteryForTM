@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================
-// BatteryReader.h —— 四类设备读取线程的公共骨架
+// BatteryReader.h —— 各设备读取线程的公共骨架
 //  - IBatteryReader：Plugin 只按设备索引操作读取器，
 //    新增设备不必再改 SyncReaders 里的 switch
 //  - BatteryReader：线程启停、快照加锁、设备在位/离线标记的统一实现
