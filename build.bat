@@ -77,11 +77,13 @@ cd /d "%ROOT%out"
 
 echo.
 echo == [1/3] Build plugin DLL ==
-rem /MT: link the CRT statically. With /MD the DLL needs MSVCP140.dll and
-rem VCRUNTIME140*.dll, which are not guaranteed to exist on the target machine.
+rem /MD: share the VC++ runtime with the host process. TrafficMonitor.exe itself
+rem imports mfc140u.dll / MSVCP140.dll / VCRUNTIME140*.dll, so any machine that
+rem can run TrafficMonitor already has them -- linking the CRT statically would
+rem only add ~160 KB with no benefit.
 rem /Gy /Gw keep every function / data item in its own section so the linker
 rem can drop the unused ones (/OPT:REF) and fold duplicates (/OPT:ICF).
-cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MT /Gy /Gw /W3 ^
+cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MD /Gy /Gw /W3 ^
     /I"%ROOT%src\common" /I"%ROOT%src\keyboard" /I"%ROOT%src\mouse" ^
     /I"%ROOT%src\dualsense" /I"%ROOT%src\g7" /I"%ROOT%src\logitech" /I"%ROOT%src\plugin" ^
     "%ROOT%src\keyboard\KeyboardDevice.cpp" ^
