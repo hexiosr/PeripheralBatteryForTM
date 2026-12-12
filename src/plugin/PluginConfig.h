@@ -24,11 +24,16 @@ struct RefreshConfig
     int kb_refresh_ms = 5000;    // 使用中刷新间隔
     int kb_cooldown_ms = 2000;   // 两次查询之间的最小间隔
     int kb_reconnect_ms = 3000;  // 打不开设备时的重试间隔
-    // 鼠标
+    // 鼠标（A5 Ultra）
     int ms_wake_ms = 120000;
     int ms_active_ms = 30000;
     int ms_refresh_ms = 5000;
     int ms_cooldown_ms = 2000;
+    // K5 Ultra：独立一台设备，节奏与上面那只鼠标互不影响
+    int k5_wake_ms = 120000;
+    int k5_active_ms = 30000;
+    int k5_refresh_ms = 5000;
+    int k5_cooldown_ms = 2000;
     // G7 Pro
     int g7_offline_ms = 90000;      // 无消息超过该时长视为断开
     int g7_reset_ms = 60000;        // 无消息超过该时长重新学习设备 ID
@@ -52,7 +57,7 @@ struct LayoutConfig
 // 单台设备的外观：每台设备各有一套，互不影响
 struct DeviceStyle
 {
-    int level_high = 60;       // ≥ 该值为高电量色
+    int level_high = 50;       // ≥ 该值为高电量色
     int level_low = 20;        // ≥ 该值为中电量色，低于为低电量色
     // 只报电压的设备显示电压时，分界按补偿后的毫伏给（% 在那套刻度上没有意义）
     int volt_high_mv = 1450;

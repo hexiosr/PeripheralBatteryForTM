@@ -180,6 +180,10 @@ void PluginConfig::Load()
     m_refresh.ms_active_ms = ReadIntValue(p, L"ms_active_ms", m_refresh.ms_active_ms, 1000, 86400000);
     m_refresh.ms_refresh_ms = ReadIntValue(p, L"ms_refresh_ms", m_refresh.ms_refresh_ms, 1000, 86400000);
     m_refresh.ms_cooldown_ms = ReadIntValue(p, L"ms_cooldown_ms", m_refresh.ms_cooldown_ms, 1000, 86400000);
+    m_refresh.k5_wake_ms = ReadIntValue(p, L"k5_wake_ms", m_refresh.k5_wake_ms, 1000, 86400000);
+    m_refresh.k5_active_ms = ReadIntValue(p, L"k5_active_ms", m_refresh.k5_active_ms, 1000, 86400000);
+    m_refresh.k5_refresh_ms = ReadIntValue(p, L"k5_refresh_ms", m_refresh.k5_refresh_ms, 1000, 86400000);
+    m_refresh.k5_cooldown_ms = ReadIntValue(p, L"k5_cooldown_ms", m_refresh.k5_cooldown_ms, 1000, 86400000);
     m_refresh.g7_offline_ms = ReadIntValue(p, L"g7_offline_ms", m_refresh.g7_offline_ms, 1000, 86400000);
     m_refresh.g7_reset_ms = ReadIntValue(p, L"g7_reset_ms", m_refresh.g7_reset_ms, 1000, 86400000);
     m_refresh.g7_reconnect_ms = ReadIntValue(p, L"g7_reconnect_ms", m_refresh.g7_reconnect_ms, 1000, 86400000);
@@ -260,6 +264,10 @@ void PluginConfig::Save()
     WriteInt(p, kSection, L"ms_active_ms", m_refresh.ms_active_ms);
     WriteInt(p, kSection, L"ms_refresh_ms", m_refresh.ms_refresh_ms);
     WriteInt(p, kSection, L"ms_cooldown_ms", m_refresh.ms_cooldown_ms);
+    WriteInt(p, kSection, L"k5_wake_ms", m_refresh.k5_wake_ms);
+    WriteInt(p, kSection, L"k5_active_ms", m_refresh.k5_active_ms);
+    WriteInt(p, kSection, L"k5_refresh_ms", m_refresh.k5_refresh_ms);
+    WriteInt(p, kSection, L"k5_cooldown_ms", m_refresh.k5_cooldown_ms);
     WriteInt(p, kSection, L"g7_offline_ms", m_refresh.g7_offline_ms);
     WriteInt(p, kSection, L"g7_reset_ms", m_refresh.g7_reset_ms);
     WriteInt(p, kSection, L"g7_reconnect_ms", m_refresh.g7_reconnect_ms);
@@ -362,6 +370,10 @@ void PluginConfig::SanitizeLocked()
     m_refresh.ms_active_ms = Clamp(m_refresh.ms_active_ms, 1000, 86400000);
     m_refresh.ms_refresh_ms = Clamp(m_refresh.ms_refresh_ms, 1000, 86400000);
     m_refresh.ms_cooldown_ms = Clamp(m_refresh.ms_cooldown_ms, 1000, 86400000);
+    m_refresh.k5_wake_ms = Clamp(m_refresh.k5_wake_ms, 1000, 86400000);
+    m_refresh.k5_active_ms = Clamp(m_refresh.k5_active_ms, 1000, 86400000);
+    m_refresh.k5_refresh_ms = Clamp(m_refresh.k5_refresh_ms, 1000, 86400000);
+    m_refresh.k5_cooldown_ms = Clamp(m_refresh.k5_cooldown_ms, 1000, 86400000);
     m_refresh.g7_offline_ms = Clamp(m_refresh.g7_offline_ms, 1000, 86400000);
     m_refresh.g7_reset_ms = Clamp(m_refresh.g7_reset_ms, 1000, 86400000);
     m_refresh.g7_reconnect_ms = Clamp(m_refresh.g7_reconnect_ms, 1000, 86400000);
@@ -380,7 +392,7 @@ void PluginConfig::SanitizeLocked()
         s.level_low = Clamp(s.level_low, 0, 99);
         if (s.level_low >= s.level_high) // 中分界必须低于高电量分界
         {
-            s.level_high = 60;
+            s.level_high = 50;
             s.level_low = 20;
         }
         s.volt_high_mv = Clamp(s.volt_high_mv, 700, 2000);

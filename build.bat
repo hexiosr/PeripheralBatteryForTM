@@ -85,7 +85,8 @@ rem /Gy /Gw keep every function / data item in its own section so the linker
 rem can drop the unused ones (/OPT:REF) and fold duplicates (/OPT:ICF).
 cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MD /Gy /Gw /W3 ^
     /I"%ROOT%src\common" /I"%ROOT%src\keyboard" /I"%ROOT%src\mouse" ^
-    /I"%ROOT%src\dualsense" /I"%ROOT%src\g7" /I"%ROOT%src\logitech" /I"%ROOT%src\plugin" ^
+    /I"%ROOT%src\dualsense" /I"%ROOT%src\g7" /I"%ROOT%src\logitech" /I"%ROOT%src\k5" ^
+    /I"%ROOT%src\plugin" ^
     "%ROOT%src\keyboard\KeyboardDevice.cpp" ^
     "%ROOT%src\keyboard\KeyboardReader.cpp" ^
     "%ROOT%src\mouse\MouseDevice.cpp" ^
@@ -94,6 +95,8 @@ cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MD /Gy /Gw /W3 ^
     "%ROOT%src\dualsense\DualSenseReader.cpp" ^
     "%ROOT%src\g7\G7Device.cpp" ^
     "%ROOT%src\g7\G7Reader.cpp" ^
+    "%ROOT%src\k5\K5Device.cpp" ^
+    "%ROOT%src\k5\K5Reader.cpp" ^
     "%ROOT%src\logitech\LogitechDevice.cpp" ^
     "%ROOT%src\logitech\LogitechReader.cpp" ^
     "%ROOT%src\plugin\PluginConfig.cpp" ^
@@ -113,6 +116,7 @@ link /nologo /DLL /OUT:PeripheralBattery.dll /SUBSYSTEM:WINDOWS /OPT:REF /OPT:IC
     MouseDevice.obj MouseReader.obj ^
     DualSenseDevice.obj DualSenseReader.obj ^
     G7Device.obj G7Reader.obj LogitechDevice.obj LogitechReader.obj ^
+    K5Device.obj K5Reader.obj ^
     PluginConfig.obj ^
     PeripheralItem.obj Plugin.obj dllmain.obj Plugin.res ^
     kernel32.lib user32.lib gdi32.lib gdiplus.lib setupapi.lib hid.lib uuid.lib comdlg32.lib

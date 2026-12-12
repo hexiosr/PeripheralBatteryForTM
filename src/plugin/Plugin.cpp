@@ -36,6 +36,7 @@ const DeviceMeta kDeviceMeta[] = {
     { kTipIconPad, true,  false }, // 2 G7 Pro
     { kTipIconPad, false, false }, // 3 DS5
     { kTipIconMs,  false, true  }, // 4 M230（罗技，只报电压）
+    { kTipIconMs,  false, false }, // 5 K5 Ultra
 };
 
 static_assert(sizeof(kDeviceMeta) / sizeof(kDeviceMeta[0]) == kDeviceCount,
@@ -60,6 +61,7 @@ Plugin::Plugin()
     m_readers[2] = &m_g7_reader;    // G7 Pro
     m_readers[3] = &m_ds_reader;    // DS5
     m_readers[4] = &m_lg_reader;    // M230
+    m_readers[5] = &m_k5_reader;    // K5 Ultra
 
     // 预填显示数组：首次 DataRequired 之前，自绘也能按完整布局计算宽度
     for (int i = 0; i < kDeviceCount; ++i)
@@ -575,21 +577,21 @@ constexpr UINT IDC_LBL_NUM0 = 720;      // 720..723：外观数值标签
 constexpr UINT IDC_LBL_COLORROW0 = 724; // 724..726：高 / 中 / 低电量
 constexpr UINT IDC_LBL_COLORHEAD0 = 727;// 727..728：深色 / 浅色任务栏
 constexpr UINT IDC_LBL_NOREAD = 729;    // 「无数据时显示」
-constexpr UINT IDC_LBL_NUMV0 = 748;     // 748..749：电压设备的高 / 中电量电压标签（与 NUM0/1 同位置互斥）
 // ID 一律按 kDeviceCount / kRefFieldsCount 留足区间：
 // 加设备或加刷新项时，越界会撞上下一段，症状是某个标签被顶掉
-constexpr int kRefFieldsCount = 16;
-constexpr UINT IDC_LBL_REF0 = 730;      // 730..745：刷新策略标签（16 项）
-constexpr UINT IDC_LBL_CAP_COLOR = 746; // 「电量配色」小标题
-constexpr UINT IDC_LBL_GLOBAL = 747;    // 「全局布局」分组标签
-constexpr UINT IDC_REF0 = 800;          // 800..815：刷新策略（16 项，秒）
-constexpr UINT IDC_NUM0 = 820;          // 820..839：外观数值 dev*4 + i
-constexpr UINT IDC_NOREAD0 = 840;       // 840..844：无数据时显示的文本（按设备）
-constexpr UINT IDC_SHOW_SEP = 845;      // 显示设备分隔线（全局）
-constexpr UINT IDC_SHOWPCT0 = 846;      // 846..850：显示百分号（按设备）
-constexpr UINT IDC_SHOWVOLTPCT0 = 853;  // 853..857：只报电压的设备「显示百分比」（按设备，与上面同位置互斥）
-constexpr UINT IDC_LAY0 = 851;          // 851：设备间距 / 852：左右边距（全局）
-constexpr UINT IDC_COLOR0 = 860;        // 860..889：外观配色 dev*6 + slot（RRGGBB）
+constexpr int kRefFieldsCount = 20;
+constexpr UINT IDC_LBL_REF0 = 730;      // 730..759：刷新策略标签（20 项，留到 30 项）
+constexpr UINT IDC_LBL_CAP_COLOR = 780; // 「电量配色」小标题
+constexpr UINT IDC_LBL_GLOBAL = 781;    // 「全局布局」分组标签
+constexpr UINT IDC_LBL_NUMV0 = 782;     // 782..783：电压设备的高 / 中电量电压标签（与 NUM0/1 同位置互斥）
+constexpr UINT IDC_REF0 = 800;          // 800..859：刷新策略（20 项，留到 60 项）
+constexpr UINT IDC_NUM0 = 880;          // 880..903：外观数值 dev*4 + i（6 设备 = 24）
+constexpr UINT IDC_NOREAD0 = 910;       // 910..915：无数据时显示的文本（按设备）
+constexpr UINT IDC_SHOW_SEP = 916;      // 显示设备分隔线（全局）
+constexpr UINT IDC_SHOWPCT0 = 920;      // 920..925：显示百分号（按设备）
+constexpr UINT IDC_LAY0 = 930;          // 930：设备间距 / 931：左右边距（全局）
+constexpr UINT IDC_SHOWVOLTPCT0 = 935;  // 935..940：只报电压的设备「显示百分比」（按设备，与上面同位置互斥）
+constexpr UINT IDC_COLOR0 = 950;        // 950..985：外观配色 dev*6 + slot（RRGGBB）
 
 constexpr COLORREF kDlgBg = RGB(247, 247, 248);
 
@@ -685,6 +687,14 @@ const RefField kRefFields[kRefFieldsCount] = {
       L"使用中每隔这么多秒采集一次电量。默认 5 秒。" },
     { L"最短查询间隔", 1, 86400, &RefreshConfig::ms_cooldown_ms, 1,
       L"两次采集之间至少隔这么多秒。默认 2 秒。" },
+    { L"休眠判定", 1, 86400, &RefreshConfig::k5_wake_ms, 5,
+      L"这只鼠标这么久没有移动或点击后的第一次操作算唤醒，并立刻采集一次电量。默认 120 秒。" },
+    { L"使用判定", 1, 86400, &RefreshConfig::k5_active_ms, 5,
+      L"最近这么多秒内有移动、滚轮或点击就算正在使用，期间按「刷新间隔」采集。默认 30 秒。" },
+    { L"刷新间隔", 1, 86400, &RefreshConfig::k5_refresh_ms, 5,
+      L"使用中每隔这么多秒采集一次电量。默认 5 秒。" },
+    { L"最短查询间隔", 1, 86400, &RefreshConfig::k5_cooldown_ms, 5,
+      L"两次采集之间至少隔这么多秒。默认 2 秒。" },
     { L"断开判定", 1, 86400, &RefreshConfig::g7_offline_ms, 2,
       L"超过这么多秒收不到手柄消息就认为已断开，任务栏显示 --。默认 90 秒。" },
     { L"重新识别", 1, 86400, &RefreshConfig::g7_reset_ms, 2,
@@ -713,7 +723,7 @@ struct NumField
 // 2 列 × 2 行，顺序决定格子位置
 const NumField kNumFields[4] = {
     { L"高电量分界 %", 1, 100, &DeviceStyle::level_high,
-      L"电量大于等于该值时使用高电量颜色。默认 60。" },
+      L"电量大于等于该值时使用高电量颜色。默认 50。" },
     { L"中电量分界 %", 0, 99, &DeviceStyle::level_low,
       L"电量大于等于该值（且低于高电量分界）时使用中电量颜色，再低为低电量颜色。默认 20。" },
     { L"数字缩放 ×0.1", 8, 40, &DeviceStyle::ring_scale_x10,
