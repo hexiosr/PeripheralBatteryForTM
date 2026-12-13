@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <cwchar>
 #include <string>
+#include <vector>
+#include <mutex>
 
 // 单个设备的显示状态（由插件主类在 UI 线程更新）
 struct DeviceDisplay
@@ -90,14 +92,38 @@ inline COLORREF TextColor(bool dark)
     return dark ? RGB(235, 235, 235) : RGB(30, 30, 30);
 }
 
-// 跟随当前字体族、按给定像素高度/字重创建字体
-inline HFONT MakeFont(HDC hdc, int pixel_h, int weight)
+// 带缓存的字体：绘制与量宽度每帧都要同一批字体，而 CreateFontW 在 GDI 里并不便宜
+// （实测每帧几十次创建/删除占了绘制开销的大头，而且每次都占一个 GDI 句柄）。
+// 键 = HDC 当前字体句柄 + 像素高 + 字重，同一句柄必然同一字体族，
+// 因此命中时连 GetTextFaceW 都不用调。
+// 缓存里的 HFONT 归缓存所有，调用方【不要】DeleteObject；键的数量受
+// 「字体族 × 字号 × 字重」限制，实际只有个位数，进程退出时随进程释放。
+inline HFONT CachedFont(HDC hdc, int pixel_h, int weight)
 {
-    wchar_t face[64];
+    const HFONT cur = (HFONT)GetCurrentObject(hdc, OBJ_FONT);
+
+    struct Entry
+    {
+        HFONT src;   // 创建时 HDC 用的字体句柄（代表字体族）
+        int px;
+        int weight;
+        HFONT font;  // 缓存出来的同类字体
+    };
+    static std::mutex mutex;
+    static std::vector<Entry> cache;
+
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const Entry& e : cache)
+        if (e.src == cur && e.px == pixel_h && e.weight == weight)
+            return e.font;
+
+    wchar_t face[64] = {};
     GetTextFaceW(hdc, 64, face);
-    return CreateFontW(-pixel_h, 0, 0, 0, weight, 0, 0, 0,
-                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
+    HFONT font = CreateFontW(-pixel_h, 0, 0, 0, weight, 0, 0, 0,
+                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
+    cache.push_back(Entry{ cur, pixel_h, weight, font });
+    return font;
 }
 
 // 圆环尺寸随字号与该设备的缩放倍率变化（兼容不同 DPI / 任务栏字体）
@@ -166,18 +192,30 @@ struct NumMetrics
 
 inline NumMetrics NumSize(HDC hdc, const RingMetrics& rm)
 {
+    // 结果只取决于「当前字体 + 内孔直径」，而一次绘制里每台设备都会问一遍，
+    // 所以按 (字体句柄, inner) 在本线程缓存：命中时只剩两次比较。
+    const HFONT cur = (HFONT)GetCurrentObject(hdc, OBJ_FONT);
+    struct Cache
+    {
+        HFONT src = nullptr;
+        int inner = -1;
+        NumMetrics n;
+    };
+    static thread_local Cache cache;
+    if (cur && cache.src == cur && cache.inner == rm.inner && cache.n.num_h > 0)
+        return cache.n;
+
     NumMetrics n;
     int nh = rm.inner * 3 / 5;
     if (nh < 8) nh = 8;
     const int limit = rm.inner * 92 / 100;
     for (;;)
     {
-        HFONT nf = MakeFont(hdc, nh, FW_BOLD);
+        HFONT nf = CachedFont(hdc, nh, FW_BOLD);
         HGDIOBJ of = SelectObject(hdc, nf);
         int w = TextW(hdc, L"100");
         int wp = TextW(hdc, L"100%");
         SelectObject(hdc, of);
-        DeleteObject(nf);
         if (w <= limit || nh <= 8)
         {
             n.num_h = nh;
@@ -187,6 +225,9 @@ inline NumMetrics NumSize(HDC hdc, const RingMetrics& rm)
         }
         --nh;
     }
+    cache.src = cur;
+    cache.inner = rm.inner;
+    cache.n = n;
     return n;
 }
 
@@ -468,12 +509,11 @@ inline void DrawPercent(HDC dc, int x, int y, int h, int box_w,
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, percent >= 0 ? LevelColor(percent, dark, c) : MutedColor(dark));
 
-    HFONT nf = MakeFont(dc, nm.num_h, FW_BOLD);
+    HFONT nf = CachedFont(dc, nm.num_h, FW_BOLD); // 缓存字体：不要 DeleteObject
     HGDIOBJ of = SelectObject(dc, nf);
     RECT rd{ x, y, x + box_w, y + h };
     DrawTextW(dc, s, -1, &rd, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     SelectObject(dc, of);
-    DeleteObject(nf);
 }
 
 // 绘制整个显示项：竖排居中，设备间短弱化分隔线
