@@ -53,6 +53,26 @@ static const wchar_t* const kPlaceholderTip =
 
 Plugin Plugin::m_instance;
 
+// 显示状态的短临界区：写侧 RefreshDisplay 发布、读侧各 Accessor 取副本
+namespace {
+struct DispLock
+{
+    SRWLOCK* lock;
+    explicit DispLock(SRWLOCK& l) : lock(&l) { AcquireSRWLockExclusive(lock); }
+    ~DispLock() { ReleaseSRWLockExclusive(lock); }
+    DispLock(const DispLock&) = delete;
+    DispLock& operator=(const DispLock&) = delete;
+};
+struct DispReadLock
+{
+    SRWLOCK* lock;
+    explicit DispReadLock(SRWLOCK& l) : lock(&l) { AcquireSRWLockShared(lock); }
+    ~DispReadLock() { ReleaseSRWLockShared(lock); }
+    DispReadLock(const DispReadLock&) = delete;
+    DispReadLock& operator=(const DispReadLock&) = delete;
+};
+} // namespace
+
 Plugin::Plugin()
 {
     // 设备索引 → 读取器（数量变化由 Plugin.h 的 static_assert 拦下）
@@ -111,9 +131,12 @@ void Plugin::RefreshDisplay()
     // 组合显示一块，按选项设置的勾选与顺序过滤设备：
     // 文本、悬停提示、自绘数据三份输出都在这一轮里按同一顺序生成，不会错位。
     // 每个条目勾选即显示（含手柄）：已连接显示电量，未连接显示 --（与键鼠一致）。
+    // 注意：这一轮只写函数内的局部变量，最后一次性在锁内发布，
+    // 绘制线程任何时刻看到的都是"上一份完整状态"，不会读到写了一半的字符串。
     std::wstring val;
     std::wstring tip;
-    m_display_count = 0;
+    DeviceDisplay built[kDeviceCount];
+    int count = 0;
     for (int i = 0; i < kDeviceCount; ++i)
     {
         const int dev = m_order[i];
@@ -134,7 +157,7 @@ void Plugin::RefreshDisplay()
         tip += L'\n';
 
         // 自绘数据：未连接 / 暂无读数 → 空圆环 + --（手柄与键鼠一致）
-        DeviceDisplay& d = m_display[m_display_count++];
+        DeviceDisplay& d = built[count++];
         d = DeviceDisplay{};
         d.name = tc.name[dev];
         d.style = styles[dev];
@@ -165,35 +188,77 @@ void Plugin::RefreshDisplay()
             }
         }
     }
-    m_value_text = val;
     if (!tip.empty())
         tip.pop_back();
-    m_tooltip = tip;
 
     // 宽度测量用示例文本：设备名同步为当前自定义名称
-    m_sample_text.clear();
+    std::wstring sample;
     for (int i = 0; i < kDeviceCount; ++i)
     {
         const int dev = m_order[i];
         if (!m_show[dev])
             continue;
-        if (!m_sample_text.empty())
-            m_sample_text += L" | ";
-        m_sample_text += tc.name[dev] + L": ";
+        if (!sample.empty())
+            sample += L" | ";
+        sample += tc.name[dev] + L": ";
         if (kDeviceMeta[dev].voltage_only)
-            m_sample_text += styles[dev].volt_percent ? L"100%" : L"1.50V";
+            sample += styles[dev].volt_percent ? L"100%" : L"1.50V";
         else
-            m_sample_text += kDeviceMeta[dev].bars_only ? L"\u25AE\u25AE\u25AE\u25AE\u26A1" : L"100%\u26A1";
+            sample += kDeviceMeta[dev].bars_only ? L"\u25AE\u25AE\u25AE\u25AE\u26A1" : L"100%\u26A1";
     }
 
     // 全部取消勾选：保留占位项，任务栏上仍有点击区域可右键打开设置
-    m_placeholder = (m_display_count == 0);
-    if (m_placeholder)
+    const bool placeholder = (count == 0);
+    if (placeholder)
     {
-        m_value_text = kPlaceholderText;
-        m_tooltip = kPlaceholderTip;
+        val = kPlaceholderText;
+        tip = kPlaceholderTip;
+    }
+
+    // ---- 发布：整段在锁内替换，读侧不会看到中间态 ----
+    {
+        DispLock guard(m_disp_lock);
+        for (int i = 0; i < count; ++i)
+            m_display[i] = std::move(built[i]);
+        m_display_count = count;
+        m_placeholder = placeholder;
+        m_value_text = std::move(val);
+        m_sample_text = std::move(sample);
+        m_tooltip = std::move(tip);
     }
 }
+
+// 供显示项读取的加锁副本（见 Plugin.h 的说明：绘制与刷新不在同一线程）
+std::wstring Plugin::ValueTextCopy() const
+{
+    DispReadLock guard(m_disp_lock);
+    return m_value_text;
+}
+
+std::wstring Plugin::SampleTextCopy() const
+{
+    DispReadLock guard(m_disp_lock);
+    return m_sample_text;
+}
+
+std::wstring Plugin::TooltipCopy() const
+{
+    DispReadLock guard(m_disp_lock);
+    return m_tooltip;
+}
+
+bool Plugin::Placeholder() const
+{
+    DispReadLock guard(m_disp_lock);
+    return m_placeholder;
+}
+
+void Plugin::CopyDisplay(std::vector<DeviceDisplay>& out) const
+{
+    DispReadLock guard(m_disp_lock);
+    out.assign(m_display, m_display + m_display_count);
+}
+
 
 // 任务栏数值：普通设备显示百分比；只有粗档的设备（G7 Pro）用电池图标
 //  ▮▮▮▮ = 满   ▮▮▮▯ = 高   ▮▮▯▯ = 中   ▮▯▯▯ = 低   ⚡ 后缀 = 充电中
@@ -328,7 +393,11 @@ const wchar_t* Plugin::GetInfo(PluginInfoIndex index)
 
 const wchar_t* Plugin::GetTooltipInfo()
 {
-    return m_tooltip.c_str();
+    // 宿主拿到的指针要一直有效到它用完为止，不能直接交内部缓冲
+    // （刷新线程会重写 m_tooltip，旧缓冲随时可能被释放）
+    static thread_local std::wstring buf;
+    buf = TooltipCopy();
+    return buf.c_str();
 }
 
 void Plugin::OnInitialize(ITrafficMonitor* pApp)

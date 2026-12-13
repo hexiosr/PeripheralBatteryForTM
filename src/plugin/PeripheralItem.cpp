@@ -1,6 +1,36 @@
 #include "PeripheralItem.h"
 #include "Plugin.h"
 #include "BatteryDraw.h"
+#include <string>
+#include <vector>
+
+// ============================================================
+// 线程约定（2026-12 崩溃修复）
+// TrafficMonitor 用两个不同的线程碰这个插件：一个定时调用 DataRequired 刷新数据，
+// 另一个在绘制/量宽度时调这里的接口。原先这里把 m_value_text 等内部 std::wstring
+// 的 c_str() 直接交给宿主，刷新线程同一时刻正在重写同一个字符串——一次赋值是
+// "先释放旧缓冲、再分配新缓冲"，读方撞进中间态就拿到空指针，随后 wcslen(nullptr)
+// 崩在 ucrtbase 里（error.log 里那串 Unknown Function 就是这条路径）。
+// 现在：每次调用都向 Plugin 取一份加锁副本，存进本线程的缓冲再返回指针，
+// 副本有效到本线程下一次调用为止，既不与刷新线程共享，也不会被它释放。
+// ============================================================
+
+namespace {
+
+std::wstring& TlsValue()
+{
+    static thread_local std::wstring s;
+    return s;
+}
+
+// 每线程复用的显示副本：绘制频率高，避免每帧重新分配
+std::vector<DeviceDisplay>& TlsDisplay()
+{
+    static thread_local std::vector<DeviceDisplay> v;
+    return v;
+}
+
+} // namespace
 
 const wchar_t* PeripheralItem::GetItemName() const
 {
@@ -19,12 +49,16 @@ const wchar_t* PeripheralItem::GetItemLableText() const
 
 const wchar_t* PeripheralItem::GetItemValueText() const
 {
-    return Plugin::Instance().CombinedValueText().c_str();
+    std::wstring& buf = TlsValue();
+    buf = Plugin::Instance().ValueTextCopy();
+    return buf.c_str();
 }
 
 const wchar_t* PeripheralItem::GetItemValueSampleText() const
 {
-    return Plugin::Instance().CombinedSampleText().c_str();
+    std::wstring& buf = TlsValue();
+    buf = Plugin::Instance().SampleTextCopy();
+    return buf.c_str();
 }
 
 bool PeripheralItem::IsCustomDraw() const
@@ -40,11 +74,7 @@ int PeripheralItem::GetItemWidth() const
         return 0;
     HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     HGDIOBJ old = SelectObject(hdc, font);
-    Plugin& p = Plugin::Instance();
-    const LayoutConfig lay = PluginConfig::Instance().Layout();
-    int w = p.HasPlaceholder()
-                ? batdraw::PlaceholderWidth(hdc, p.CombinedValueText().c_str(), lay)
-                : batdraw::LayoutWidth(hdc, p.Display(), p.DisplayCount(), lay);
+    const int w = GetItemWidthEx(hdc);
     SelectObject(hdc, old);
     DeleteDC(hdc);
     return w;
@@ -55,17 +85,33 @@ int PeripheralItem::GetItemWidthEx(void* hDC) const
     // 实际 hDC 下的精确宽度（主程序不缩放）
     Plugin& p = Plugin::Instance();
     const LayoutConfig lay = PluginConfig::Instance().Layout();
-    if (p.HasPlaceholder())
-        return batdraw::PlaceholderWidth((HDC)hDC, p.CombinedValueText().c_str(), lay);
-    return batdraw::LayoutWidth((HDC)hDC, p.Display(), p.DisplayCount(), lay);
+    if (p.Placeholder())
+    {
+        std::wstring& buf = TlsValue();
+        buf = p.ValueTextCopy();
+        return batdraw::PlaceholderWidth((HDC)hDC, buf.c_str(), lay);
+    }
+    std::vector<DeviceDisplay>& list = TlsDisplay();
+    p.CopyDisplay(list);
+    if (list.empty())
+        return 0;
+    return batdraw::LayoutWidth((HDC)hDC, list.data(), (int)list.size(), lay);
 }
 
 void PeripheralItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode)
 {
     Plugin& p = Plugin::Instance();
     const LayoutConfig lay = PluginConfig::Instance().Layout();
-    if (p.HasPlaceholder())
-        batdraw::DrawPlaceholder((HDC)hDC, x, y, w, h, dark_mode, p.CombinedValueText().c_str(), lay);
-    else
-        batdraw::DrawSegments((HDC)hDC, x, y, h, dark_mode, p.Display(), p.DisplayCount(), lay);
+    if (p.Placeholder())
+    {
+        std::wstring& buf = TlsValue();
+        buf = p.ValueTextCopy();
+        batdraw::DrawPlaceholder((HDC)hDC, x, y, w, h, dark_mode, buf.c_str(), lay);
+        return;
+    }
+    std::vector<DeviceDisplay>& list = TlsDisplay();
+    p.CopyDisplay(list);
+    if (list.empty())
+        return;
+    batdraw::DrawSegments((HDC)hDC, x, y, h, dark_mode, list.data(), (int)list.size(), lay);
 }

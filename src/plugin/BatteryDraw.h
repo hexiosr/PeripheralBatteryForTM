@@ -63,6 +63,10 @@ inline int GapFor(HDC hdc)
 
 inline int TextW(HDC hdc, const wchar_t* s)
 {
+    // 空指针兜底：量宽度是宿主线程高频调用的路径，宁可量成 0 也不能崩
+    // （曾经因为并发读到"半写"的 std::wstring 而 wcslen(nullptr) 崩溃）
+    if (!s || !*s)
+        return 0;
     SIZE sz{};
     GetTextExtentPoint32W(hdc, s, (int)wcslen(s), &sz);
     return sz.cx;

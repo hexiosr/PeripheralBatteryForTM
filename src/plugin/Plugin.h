@@ -18,6 +18,7 @@
 #include "K5Reader.h"
 #include "LogitechReader.h"
 #include <string>
+#include <vector>
 
 // 读取器表在构造函数里按设备索引手工填满：数量变了必须回来补表，
 // 所以这里用断言把它变成编译错误，而不是运行到空指针才崩。
@@ -37,15 +38,18 @@ public:
     virtual OptionReturn ShowOptionsDialog(void* hParent) override;
     virtual void* GetPluginIcon() override;
 
-    // 供显示项使用（UI 线程缓存，由 DataRequired 更新）
-    const std::wstring& CombinedValueText() const { return m_value_text; }
-    const std::wstring& CombinedSampleText() const { return m_sample_text; }
-
-    // 供显示项自绘（UI 线程缓存，由 RefreshDisplay 更新；构造时预填全部设备）
-    const DeviceDisplay* Display() const { return m_display; }
-    int DisplayCount() const { return m_display_count; }
+    // 供显示项使用：一律"加锁取副本"。
+    // TrafficMonitor 的绘制与 DataRequired 不在同一个线程上（实测绘制线程量宽度时
+    // 数据线程正在重写这些 std::wstring，同一次赋值会先释放旧缓冲再分配新缓冲，
+    // 中间态是「指针为空、容量还是旧的」，读方一旦撞上就 wcslen(nullptr) 崩溃）。
+    // 因此刷新侧整段加锁发布，读取侧加锁拷贝，绝不把内部指针交给宿主。
+    std::wstring ValueTextCopy() const;
+    std::wstring SampleTextCopy() const;
+    std::wstring TooltipCopy() const;
     // 全部设备取消勾选：任务栏保留占位项，否则条目消失就无法右键打开设置
-    bool HasPlaceholder() const { return m_placeholder; }
+    bool Placeholder() const;
+    // 自绘数据：拷贝到调用方缓冲（复用传入的 vector，避免每帧分配）
+    void CopyDisplay(std::vector<DeviceDisplay>& out) const;
 
     void SetOptionChanged(bool v) { m_option_changed = v; }
     void ApplyOptionsNow() { RefreshDisplay(); } // 选项确定后立即刷新显示
@@ -101,6 +105,10 @@ private:
     std::wstring m_value_text = L"G87: --% | A5 Ultra: --% | G7 Pro: --% | DS5: --% | M230: -- | K5 Ultra: --%";
     std::wstring m_sample_text = L"G87: 100%\u26A1 | A5 Ultra: 100%\u26A1 | G7 Pro: \u25AE\u25AE\u25AE\u25AE\u26A1 | DS5: 100%\u26A1 | M230: 1.50V | K5 Ultra: 100%\u26A1";
     std::wstring m_tooltip;
+
+    // 上面这组显示状态被数据线程写、绘制线程读，必须整体锁住。
+    // 这里用 SRWLOCK 而不是 std::mutex：不依赖 CRT 初始化顺序，静态对象里也安全。
+    mutable SRWLOCK m_disp_lock = SRWLOCK_INIT;
 };
 
 #ifdef __cplusplus
