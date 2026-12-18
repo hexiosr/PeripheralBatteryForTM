@@ -20,10 +20,12 @@ namespace {
 
 constexpr UINT IDC_DEVLIST = 500;  // 设备复选列表（自绘行）
 constexpr UINT IDC_DEVWARN = 569;  // 全部取消勾选时的提示
-constexpr UINT IDC_RENAMEHINT = 570; // 改名进行中的操作提示（与上面的提示同位置、互斥显示）
 constexpr UINT IDC_UP = 600;
 constexpr UINT IDC_DOWN = 601;
 constexpr UINT IDC_RENAME = 603;
+constexpr UINT IDC_RENAME_OK = 604;     // 改名中：「重命名」按钮换成「确认 / 取消」
+constexpr UINT IDC_RENAME_CANCEL = 605;
+constexpr UINT_PTR kRenameBlurTimer = 1; // 改名输入框失焦后的延迟提交定时器
 constexpr UINT IDC_DEVNAME = 590;  // 就地改名输入框（叠在选中行上）
 constexpr UINT IDC_RESET = 602;
 constexpr UINT IDC_OK = 700;
@@ -93,6 +95,8 @@ struct DlgLayout
     int right_x = 0, right_y = 0, right_w = 0, right_h = 0;
     int name_y = 0;                                      // 设备名
     int name_btn_x = 0, name_btn_y = 0, name_btn_w = 0;  // 设备名右侧的「重命名」
+    int name_act_w = 0, name_ok_x = 0, name_cancel_x = 0; // 改名中的「确认 / 取消」两个按钮
+    int name_reserve_w = 0;                              // 标题右侧给按钮预留的总宽（取单按钮/双按钮较宽者）
     int tab_y = 0, tab_h = 28, tab_w = 0;                // 两个页签（等宽）
     int body_y = 0;                                      // 页签内容区起点
     int body_btm = 0;                                    // 内容区底线（卡片内）
@@ -242,8 +246,6 @@ HFONT g_list_font = nullptr;
 
 // 全部取消勾选时任务栏只剩占位项，设备卡片下方给出提示，免得被当成插件失效
 const wchar_t* const kWarnAllUnchecked = L"全部未勾选，\n任务栏只剩占位项";
-// 改名进行中占用同一位置，说明当前状态和如何结束
-const wchar_t* const kRenameHint = L"输入新名称，回车确认；\nEsc 放弃改名";
 
 int MeasureText(HDC hdc, HFONT font, const wchar_t* s, int* out_h)
 {
@@ -331,10 +333,42 @@ void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
     L.noread_edit_w = Max2(MeasureText(hdc, font, L"--", nullptr) + S(20), S(56));
     const int bottom_w = L.pct_w + S(18) + L.noread_lbl_w + lbl_gap + L.noread_edit_w;
 
+    // 底部全局布局行的宽度先算出来：它可能比上方两张卡片更宽，
+    // 此时窗口按它加宽，右卡片同步拉伸填满，避免右侧留出一截空白、整体看起来没居中。
+    L.g_cap_w = MeasureText(hdc, font, L"全局布局", nullptr) + S(4);
+    L.g_lbl_w = Max2(MeasureText(hdc, font, kLayoutFields[0].label, nullptr),
+                     MeasureText(hdc, font, kLayoutFields[1].label, nullptr)) + S(8);
+    L.g_ed_w = Max2(MeasureText(hdc, font, L"60", nullptr) + S(24), S(54));
+    L.g_cap_x = L.margin + L.pad;
+    L.g_sep_x = L.g_cap_x + L.g_cap_w + S(12); // 「全局布局」是分组标签，用竖线与参数隔开
+    L.g_lbl_x[0] = L.g_sep_x + S(12);
+    L.g_ed_x[0] = L.g_lbl_x[0] + L.g_lbl_w + lbl_gap;
+    L.g_lbl_x[1] = L.g_ed_x[0] + L.g_ed_w + S(18);
+    L.g_ed_x[1] = L.g_lbl_x[1] + L.g_lbl_w + lbl_gap;
+    L.g_chk_x = L.g_ed_x[1] + L.g_ed_w + S(24);
+    L.g_chk_w = MeasureText(hdc, font, kShowSepLabel, nullptr) + S(24);
+    L.g_chk2_x = L.g_chk_x + L.g_chk_w + S(16);
+    L.g_chk2_w = MeasureText(hdc, font, kDblClickLabel, nullptr) + S(24);
+    // 全局布局行本身需要的最小窗口宽度（两侧各留 margin，右侧再多留一点，
+    // 与左侧「全局布局」标签的内边距视觉对齐，末项不贴卡片圆角）
+    const int global_need_w = L.g_chk2_x + L.g_chk2_w + L.margin + S(10);
+
     int content_w = Max2(num_w, color_w);
     content_w = Max2(content_w, ref_w);
     content_w = Max2(content_w, bottom_w);
     content_w = Max2(content_w, S(296)); // 页签与标题至少留出这个宽度，避免挤成一条
+
+    // ---- 横向定位：左卡片靠左，右卡片占满剩余宽度 ----
+    L.left_x = L.margin;
+    L.left_y = L.margin;
+    L.right_x = L.left_x + L.left_w + L.card_gap;
+    L.right_y = L.left_y;
+
+    // 卡片区至少容纳页签内容；若全局布局行更宽，就把多出来的宽度补给右卡片
+    const int cards_w = L.right_x + content_w + L.pad * 2 + L.margin;
+    L.w = Max2(cards_w, global_need_w);
+    const int extra_w = L.w - cards_w; // ≥ 0
+    content_w += extra_w;              // 右卡片拉伸到与窗口右侧对齐
     L.right_w = content_w + L.pad * 2;
     L.tab_w = content_w / 2;
 
@@ -344,18 +378,19 @@ void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
     L.chip_off[1] = L.chip_off[0] + L.chip_w + chip_gap;
     L.chip_off[2] = L.chip_off[1] + L.chip_w + chip_gap;
 
-    // ---- 横向定位：左卡片靠左，右卡片占满剩余 ----
-    L.left_x = L.margin;
-    L.left_y = L.margin;
-    L.right_x = L.left_x + L.left_w + L.card_gap;
-    L.right_y = L.left_y;
-    L.w = L.right_x + L.right_w + L.margin;
-
     // ---- 纵向：详情卡片（绝对坐标，便于创建控件时直接用）----
     const int name_h = Max2(text_h + S(12), S(26));
     L.name_y = L.right_y + L.pad;
     L.name_btn_w = Max2(MeasureText(hdc, font, L"重命名", nullptr) + S(30), S(72));
     L.name_btn_x = L.right_x + L.right_w - L.pad - L.name_btn_w;
+    // 改名中按钮换成「确认 / 取消」并排，右边缘与「重命名」对齐
+    L.name_act_w = Max2(Max2(MeasureText(hdc, font, L"确认", nullptr),
+                             MeasureText(hdc, font, L"取消", nullptr)) + S(24), S(60));
+    const int act_gap = S(6);
+    const int pair_w = L.name_act_w * 2 + act_gap;
+    L.name_reserve_w = Max2(L.name_btn_w, pair_w);
+    L.name_ok_x = L.right_x + L.right_w - L.pad - pair_w;
+    L.name_cancel_x = L.name_ok_x + L.name_act_w + act_gap;
     L.name_btn_y = L.name_y + (name_h - L.field_h) / 2;
     L.tab_y = L.name_y + name_h + S(10);
     L.body_y = L.tab_y + L.tab_h + S(12);
@@ -409,23 +444,6 @@ void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
     L.bottom_y = L.global_y + L.global_h + S(12);
     L.h = L.bottom_y + L.btn_h + L.margin;
 
-    L.g_cap_w = MeasureText(hdc, font, L"全局布局", nullptr) + S(4);
-    L.g_lbl_w = Max2(MeasureText(hdc, font, kLayoutFields[0].label, nullptr),
-                     MeasureText(hdc, font, kLayoutFields[1].label, nullptr)) + S(8);
-    L.g_ed_w = Max2(MeasureText(hdc, font, L"60", nullptr) + S(24), S(54));
-    L.g_cap_x = L.margin + L.pad;
-    L.g_sep_x = L.g_cap_x + L.g_cap_w + S(12); // 「全局布局」是分组标签，用竖线与参数隔开
-    L.g_lbl_x[0] = L.g_sep_x + S(12);
-    L.g_ed_x[0] = L.g_lbl_x[0] + L.g_lbl_w + lbl_gap;
-    L.g_lbl_x[1] = L.g_ed_x[0] + L.g_ed_w + S(18);
-    L.g_ed_x[1] = L.g_lbl_x[1] + L.g_lbl_w + lbl_gap;
-    L.g_chk_x = L.g_ed_x[1] + L.g_ed_w + S(24);
-    L.g_chk_w = MeasureText(hdc, font, kShowSepLabel, nullptr) + S(24);
-    L.g_chk2_x = L.g_chk_x + L.g_chk_w + S(16);
-    L.g_chk2_w = MeasureText(hdc, font, kDblClickLabel, nullptr) + S(24);
-    // 全局布局行比上方卡片区宽时补宽窗口，避免最后一个开关被裁掉
-    L.w = Max2(L.w, L.g_chk2_x + L.g_chk2_w + L.margin);
-
     ReleaseDC(hDlg, hdc);
 }
 
@@ -464,19 +482,19 @@ static void UpdateDeviceWarning(HWND hDlg)
     InvalidateRect(hDlg, &rc, TRUE);
 }
 
-// 改名进行中的状态提示：标题行右侧换成操作说明，「改名」按钮置灰，
-// 结束（提交 / 放弃）后还原。两个提示静态控件位置相同，任一时刻只显示一个。
+// 改名进行中：标题行右侧的「重命名」按钮换成「确认 / 取消」，结束（提交 / 放弃）后还原。
 static void SetRenameChrome(HWND hDlg, bool on)
 {
     if (on)
         ShowWindow(GetDlgItem(hDlg, IDC_DEVWARN), SW_HIDE);
-    ShowWindow(GetDlgItem(hDlg, IDC_RENAMEHINT), on ? SW_SHOWNA : SW_HIDE);
-    EnableWindow(GetDlgItem(hDlg, IDC_RENAME), on ? FALSE : TRUE);
+    ShowWindow(GetDlgItem(hDlg, IDC_RENAME), on ? SW_HIDE : SW_SHOWNA);
+    ShowWindow(GetDlgItem(hDlg, IDC_RENAME_OK), on ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(GetDlgItem(hDlg, IDC_RENAME_CANCEL), on ? SW_SHOWNA : SW_HIDE);
     if (!on)
         UpdateDeviceWarning(hDlg);
-    const RECT rc{ g_lay.hint_x, g_lay.hint_y,
-                   g_lay.hint_x + g_lay.hint_w, g_lay.hint_y + S(38) };
-    InvalidateRect(hDlg, &rc, TRUE);
+    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME), nullptr, TRUE);
+    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME_OK), nullptr, TRUE);
+    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME_CANCEL), nullptr, TRUE);
 }
 
 // 按当前顺序重建列表，并选中指定设备（-1 则保留首行）
@@ -556,7 +574,8 @@ static void EndRename(HWND hDlg, bool keep)
     }
 }
 
-// 重命名：输入框直接盖在详情卡标题上，回车 / 点到别处提交，Esc 放弃
+// 重命名：输入框直接盖在详情卡标题上，「重命名」按钮换成「确认 / 取消」，
+// 只由这两个按钮提交 / 放弃；回车与 Esc 不参与改名
 static void BeginRename(HWND hDlg)
 {
     if (g_name_edit)
@@ -1051,8 +1070,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             const UINT sid = GetDlgCtrlID((HWND)lp);
             if (sid == IDC_DEVWARN)
                 SetTextColor(hdc, RGB(176, 90, 28)); // 提示用暖色，与普通标签区分
-            else if (sid == IDC_RENAMEHINT)
-                SetTextColor(hdc, RGB(0, 90, 158)); // 改名提示用主题蓝
             else if (sid == IDC_DETAIL_NAME)
                 SetTextColor(hdc, RGB(20, 20, 24));
             else
@@ -1077,6 +1094,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     case WM_DESTROY:
+        KillTimer(hwnd, kRenameBlurTimer);
         g_name_edit = nullptr; // 子控件随对话框一起销毁，留指针只为避免误用
         g_rename_dev = -1;
         g_hover_row = -1;
@@ -1198,7 +1216,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 HDC hdc = dis->hDC;
                 RECT rc = dis->rcItem;
-                bool defBtn = (dis->CtlID == IDC_OK);
+                bool defBtn = (dis->CtlID == IDC_OK || dis->CtlID == IDC_RENAME_OK);
                 bool disabled = (dis->itemState & ODS_DISABLED) != 0;
                 bool hover = (g_hover_btn == dis->hwndItem) && !disabled;
                 bool pressed = (dis->itemState & ODS_SELECTED) != 0;
@@ -1246,20 +1264,18 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 PickChipColor(hwnd, (int)id - (int)IDC_COLOR0);
                 return TRUE;
             }
-            // 回车 / Esc 在改名输入框里先结束改名，不触发确定 / 关窗
-            if (id == IDOK && g_name_edit)
-            {
-                EndRename(hwnd, true);
-                return TRUE;
-            }
-            if (id == IDCANCEL && g_name_edit)
-            {
-                EndRename(hwnd, false);
-                return TRUE;
-            }
             if (id == IDC_DEVNAME && HIWORD(wp) == EN_KILLFOCUS)
             {
-                EndRename(hwnd, true);
+                // 失焦提交延后一点再判断：点「确认 / 取消」时焦点先落到按钮上，
+                // 立即提交会把「取消」也当成失焦提交掉。延时后在 WM_TIMER 里再看焦点在哪。
+                SetTimer(hwnd, kRenameBlurTimer, 60, nullptr);
+                return TRUE;
+            }
+            if ((id == IDC_RENAME_OK || id == IDC_RENAME_CANCEL) && HIWORD(wp) == BN_KILLFOCUS)
+            {
+                // 焦点从改名按钮上移走：若仍处于改名中，同样走延迟判断（回到输入框则继续改名）
+                if (g_name_edit)
+                    SetTimer(hwnd, kRenameBlurTimer, 60, nullptr);
                 return TRUE;
             }
             // 设备列表：换行时同步 上移 / 下移 的可用性，并把详情面板切到该设备
@@ -1305,6 +1321,16 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (id == IDC_RENAME && HIWORD(wp) == BN_CLICKED)
             {
                 BeginRename(hwnd);
+                return TRUE;
+            }
+            if (id == IDC_RENAME_OK && HIWORD(wp) == BN_CLICKED)
+            {
+                EndRename(hwnd, true);
+                return TRUE;
+            }
+            if (id == IDC_RENAME_CANCEL && HIWORD(wp) == BN_CLICKED)
+            {
+                EndRename(hwnd, false);
                 return TRUE;
             }
             if (id == IDC_RESET)
@@ -1369,6 +1395,22 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 DestroyWindow(hwnd);
                 return TRUE;
             }
+        }
+        break;
+    case WM_TIMER:
+        if (wp == kRenameBlurTimer)
+        {
+            // 改名输入框失焦后的延迟提交：焦点若落在输入框本身或「确认 / 取消」上，
+            // 还在改名中（按钮点击由 BN_CLICKED 处理），这里不提交。
+            KillTimer(hwnd, kRenameBlurTimer);
+            if (!g_name_edit)
+                return TRUE;
+            HWND nf = GetFocus();
+            if (nf == g_name_edit || nf == GetDlgItem(hwnd, IDC_RENAME_OK) ||
+                nf == GetDlgItem(hwnd, IDC_RENAME_CANCEL))
+                return TRUE;
+            EndRename(hwnd, true);
+            return TRUE;
         }
         break;
     case WM_CLOSE:
@@ -1575,23 +1617,18 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         mk(IDC_DOWN, L"下移", L.list_x + L.half_w + S(8), L.updown_y, L.half_w, L.btn_h,
            BS_OWNERDRAW | WS_TABSTOP);
 
-        // 列表下方的提示：全部未勾选 / 改名进行中，同一位置互斥显示
+        // 列表下方的提示：全部取消勾选时显示
         HWND warn = CreateWindowExW(0, L"STATIC", kWarnAllUnchecked, WS_CHILD | SS_LEFT,
                                     L.hint_x, L.hint_y, L.hint_w, S(38), hDlg,
                                     (HMENU)(UINT_PTR)IDC_DEVWARN, hInst, nullptr);
         if (warn)
             SendMessageW(warn, WM_SETFONT, (WPARAM)hFont, TRUE);
-        HWND hint = CreateWindowExW(0, L"STATIC", kRenameHint, WS_CHILD | SS_LEFT,
-                                    L.hint_x, L.hint_y, L.hint_w, S(38), hDlg,
-                                    (HMENU)(UINT_PTR)IDC_RENAMEHINT, hInst, nullptr);
-        if (hint)
-            SendMessageW(hint, WM_SETFONT, (WPARAM)hFont, TRUE);
     }
 
     // ---------- 右卡片：标题 + 页签 ----------
     {
         HWND nm = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
-                                  cx, L.name_y, cw - L.name_btn_w - S(10), S(26), hDlg,
+                                  cx, L.name_y, cw - L.name_reserve_w - S(10), S(26), hDlg,
                                   (HMENU)(UINT_PTR)IDC_DETAIL_NAME, hInst, nullptr);
         if (nm)
             SendMessageW(nm, WM_SETFONT, (WPARAM)g_name_font, TRUE);
@@ -1600,6 +1637,19 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         if (HWND rb = mk(IDC_RENAME, L"重命名", L.name_btn_x, L.name_btn_y, L.name_btn_w, L.field_h,
                          BS_OWNERDRAW | WS_TABSTOP))
             addTip(rb, L"改的是任务栏上显示的型号名，双击左侧列表项也可以改名。");
+        // 改名进行中：原位置换成「确认 / 取消」两个按钮（平时隐藏）
+        if (HWND okb = mk(IDC_RENAME_OK, L"确认", L.name_ok_x, L.name_btn_y, L.name_act_w, L.field_h,
+                          BS_OWNERDRAW | WS_TABSTOP))
+        {
+            ShowWindow(okb, SW_HIDE);
+            addTip(okb, L"保存新的设备名。");
+        }
+        if (HWND cb = mk(IDC_RENAME_CANCEL, L"取消", L.name_cancel_x, L.name_btn_y, L.name_act_w,
+                         L.field_h, BS_OWNERDRAW | WS_TABSTOP))
+        {
+            ShowWindow(cb, SW_HIDE);
+            addTip(cb, L"放弃改名，保留原设备名。");
+        }
 
         mk(IDC_TAB_APP, L"外观", cx, L.tab_y, L.tab_w, L.tab_h, BS_OWNERDRAW | WS_TABSTOP);
         mk(IDC_TAB_REF, L"刷新策略", cx + L.tab_w, L.tab_y, L.tab_w, L.tab_h,
