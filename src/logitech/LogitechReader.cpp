@@ -1,17 +1,7 @@
 #include "LogitechReader.h"
 #include "PluginConfig.h"
+#include "InputActivity.h"
 #include <windows.h>
-
-// 光标位移即视为"设备被操作过"：罗技鼠标只在活动后的一小段时间内应答，
-// 靠定时轮询很容易错过这个窗口
-static bool CursorMoved(POINT& last)
-{
-    POINT pt{};
-    GetCursorPos(&pt);
-    const bool moved = (pt.x != last.x || pt.y != last.y);
-    last = pt;
-    return moved;
-}
 
 void LogitechReader::WorkerLoop()
 {
@@ -22,7 +12,8 @@ void LogitechReader::WorkerLoop()
     while (!m_stop)
     {
         const RefreshConfig cfg = PluginConfig::Instance().Refresh();
-        const bool moved = CursorMoved(last);
+        // 光标位移即视为"设备被操作过"：罗技鼠标只在活动后的一小段时间内应答
+        const bool moved = inputact::CursorMoved(last);
         const ULONGLONG now = GetTickCount64();
 
         // 鼠标刚动过 → 立刻查一次（设备此时被唤醒，才会回包）；

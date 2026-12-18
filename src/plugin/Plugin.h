@@ -7,7 +7,7 @@
 // 未勾选的设备不会启动后台读取线程。
 // ============================================================
 #include "PluginInterface.h"
-#include "BatteryDraw.h"
+#include "DeviceDisplay.h"
 #include "BatteryReader.h"
 #include "DeviceList.h"
 #include "PeripheralItem.h"
@@ -22,7 +22,7 @@
 
 // 读取器表在构造函数里按设备索引手工填满：数量变了必须回来补表，
 // 所以这里用断言把它变成编译错误，而不是运行到空指针才崩。
-static_assert(kDeviceCount == 6, "新增设备时同步 Plugin 的 m_readers 与 Plugin.cpp 的 kDeviceMeta");
+static_assert(kDeviceCount == 6, "新增设备时同步 Plugin 的 m_readers 与 DeviceList.h 的 kDeviceMeta");
 
 class Plugin : public ITMPlugin
 {

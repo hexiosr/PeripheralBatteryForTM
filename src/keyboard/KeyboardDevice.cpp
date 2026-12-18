@@ -1,8 +1,8 @@
 #include "KeyboardDevice.h"
-#include <setupapi.h>
+#include "HidUtil.h"
+#include "OverlappedIo.h"
 #include <hidsdi.h>
 #include <hidpi.h>
-#include <vector>
 #include <cstring>
 
 // ---- 协议常量（来自 VigilWatt 文档 §1） ----
@@ -16,19 +16,9 @@ static constexpr WORD VENDOR_VID = 0x41E4;       // 迈从 VID
 static constexpr USHORT CHANNEL_USAGE_PAGE = 0xFF02;
 static constexpr USHORT CHANNEL_MIN_LEN = 20;
 
-KeyboardDevice::KeyboardDevice()
-{
-    m_readEvent = CreateEventW(nullptr, TRUE, TRUE, nullptr); // 手动重置、初始有信号
-}
-
 KeyboardDevice::~KeyboardDevice()
 {
     Close();
-    if (m_readEvent)
-    {
-        CloseHandle(m_readEvent);
-        m_readEvent = nullptr;
-    }
 }
 
 bool KeyboardDevice::Open(const std::wstring& device_path)
@@ -36,45 +26,10 @@ bool KeyboardDevice::Open(const std::wstring& device_path)
     Close();
 
     if (!device_path.empty())
-    {
-        if (!OpenPath(device_path))
-            return false;
-        return true;
-    }
+        return OpenPath(device_path);
 
-    // ---- 通过 SetupAPI 枚举 HID 设备接口 ----
-    GUID hid_guid{};
-    HidD_GetHidGuid(&hid_guid);
-    HDEVINFO dev_info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr,
-                                             DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (dev_info == INVALID_HANDLE_VALUE)
-        return false;
-
-    bool found = false;
-    SP_DEVICE_INTERFACE_DATA if_data;
-    if_data.cbSize = sizeof(if_data);
-    for (DWORD index = 0; SetupDiEnumDeviceInterfaces(dev_info, nullptr, &hid_guid, index, &if_data); ++index)
-    {
-        DWORD required = 0;
-        SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, nullptr, 0, &required, nullptr);
-        if (required == 0)
-            continue;
-
-        std::vector<BYTE> buffer(required);
-        auto* detail = reinterpret_cast<PSP_DEVICE_INTERFACE_DETAIL_DATA_W>(buffer.data());
-        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
-
-        if (!SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, detail, required, nullptr, nullptr))
-            continue;
-
-        if (OpenPath(detail->DevicePath))
-        {
-            found = true;
-            break;
-        }
-    }
-    SetupDiDestroyDeviceInfoList(dev_info);
-    return found;
+    // 枚举 HID 接口；第一个通过 VID / UsagePage / 报告长度检查的通道即为键盘。
+    return hidutil::VisitInterfaces([this](const wchar_t* path) { return OpenPath(path); });
 }
 
 bool KeyboardDevice::OpenPath(const std::wstring& path)
@@ -155,28 +110,10 @@ bool KeyboardDevice::WriteReport(const BYTE* buf, int len, DWORD timeout_ms)
     if (!m_hDevice || len <= 0)
         return false;
 
-    OVERLAPPED ov{};
-    ov.hEvent = m_readEvent;
-    ResetEvent(m_readEvent);
-
     DWORD written = 0;
-    if (!WriteFile(m_hDevice, buf, len, &written, &ov))
-    {
-        if (GetLastError() != ERROR_IO_PENDING)
-            return false;
-        DWORD wait = WaitForSingleObject(m_readEvent, timeout_ms);
-        if (wait != WAIT_OBJECT_0)
-        {
-            CancelIo(m_hDevice);
-            // 等取消完成再返回：否则内核完成取消时仍会写已销毁栈帧上的 OVERLAPPED
-            DWORD canceled = 0;
-            GetOverlappedResult(m_hDevice, &ov, &canceled, TRUE);
-            return false;
-        }
-        if (!GetOverlappedResult(m_hDevice, &ov, &written, FALSE))
-            return false;
-    }
-    return written == static_cast<DWORD>(len);
+    const overlapped::Result result =
+        overlapped::Write(m_hDevice, buf, static_cast<DWORD>(len), timeout_ms, nullptr, &written);
+    return result == overlapped::Result::Completed && written == static_cast<DWORD>(len);
 }
 
 bool KeyboardDevice::SendCommand(BYTE cmd, BYTE param)
@@ -202,37 +139,12 @@ bool KeyboardDevice::SendBatteryQuery()
 bool KeyboardDevice::ReadInput(BYTE* buf, DWORD timeout_ms)
 {
     if (!m_hDevice || !buf || m_input_length == 0)
-    {
         return false;
-    }
-
-    OVERLAPPED ov{};
-    ov.hEvent = m_readEvent;
-    ResetEvent(m_readEvent);
 
     DWORD bytes_read = 0;
-    if (!ReadFile(m_hDevice, buf, m_input_length, &bytes_read, &ov))
-    {
-        if (GetLastError() != ERROR_IO_PENDING)
-            return false;
-        DWORD wait = WaitForSingleObject(m_readEvent, timeout_ms);
-        if (wait == WAIT_TIMEOUT)
-        {
-            CancelIo(m_hDevice);
-            // 等取消完成再返回：否则内核完成取消时仍会写已销毁栈帧上的 OVERLAPPED，
-            // 且迟到的取消完成信号会误触发共享的 m_readEvent，污染下一次读写
-            DWORD canceled = 0;
-            GetOverlappedResult(m_hDevice, &ov, &canceled, TRUE);
-            return false;
-        }
-        if (wait != WAIT_OBJECT_0)
-            return false;
-        if (!GetOverlappedResult(m_hDevice, &ov, &bytes_read, FALSE))
-            return false;
-    }
-    if (bytes_read == 0)
-        return false;
-    return true;
+    const overlapped::Result result =
+        overlapped::Read(m_hDevice, buf, m_input_length, timeout_ms, nullptr, &bytes_read);
+    return result == overlapped::Result::Completed && bytes_read > 0;
 }
 
 bool KeyboardDevice::CheckSum(const BYTE* frame, int len)

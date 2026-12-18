@@ -22,7 +22,7 @@
 class KeyboardDevice
 {
 public:
-    KeyboardDevice();
+    KeyboardDevice() = default;
     ~KeyboardDevice();
 
     // 在系统中搜索迈从键盘电量通道 HID 设备；找到后打开并读取接口信息。
@@ -63,7 +63,6 @@ private:
 
 private:
     HANDLE     m_hDevice = nullptr;
-    HANDLE     m_readEvent = nullptr;
     std::wstring m_device_path;
     USHORT     m_input_length = 0;
     USHORT     m_output_length = 0;

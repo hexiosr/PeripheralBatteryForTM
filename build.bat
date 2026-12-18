@@ -87,6 +87,9 @@ cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MD /Gy /Gw /W3 ^
     /I"%ROOT%src\common" /I"%ROOT%src\keyboard" /I"%ROOT%src\mouse" ^
     /I"%ROOT%src\dualsense" /I"%ROOT%src\g7" /I"%ROOT%src\logitech" /I"%ROOT%src\k5" ^
     /I"%ROOT%src\plugin" ^
+    "%ROOT%src\common\HidUtil.cpp" ^
+    "%ROOT%src\common\InputActivity.cpp" ^
+    "%ROOT%src\common\OverlappedIo.cpp" ^
     "%ROOT%src\keyboard\KeyboardDevice.cpp" ^
     "%ROOT%src\keyboard\KeyboardReader.cpp" ^
     "%ROOT%src\mouse\MouseDevice.cpp" ^
@@ -101,6 +104,9 @@ cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MD /Gy /Gw /W3 ^
     "%ROOT%src\logitech\LogitechReader.cpp" ^
     "%ROOT%src\plugin\PluginConfig.cpp" ^
     "%ROOT%src\plugin\PeripheralItem.cpp" ^
+    "%ROOT%src\plugin\BatteryDraw.cpp" ^
+    "%ROOT%src\plugin\PluginDisplay.cpp" ^
+    "%ROOT%src\plugin\PluginOptions.cpp" ^
     "%ROOT%src\plugin\Plugin.cpp" ^
     "%ROOT%src\plugin\dllmain.cpp"
 if errorlevel 1 exit /b 1
@@ -117,8 +123,10 @@ link /nologo /DLL /OUT:PeripheralBattery.dll /SUBSYSTEM:WINDOWS /OPT:REF /OPT:IC
     DualSenseDevice.obj DualSenseReader.obj ^
     G7Device.obj G7Reader.obj LogitechDevice.obj LogitechReader.obj ^
     K5Device.obj K5Reader.obj ^
+    HidUtil.obj InputActivity.obj OverlappedIo.obj ^
     PluginConfig.obj ^
-    PeripheralItem.obj Plugin.obj dllmain.obj Plugin.res ^
+    PeripheralItem.obj BatteryDraw.obj PluginDisplay.obj PluginOptions.obj ^
+    Plugin.obj dllmain.obj Plugin.res ^
     kernel32.lib user32.lib gdi32.lib gdiplus.lib setupapi.lib hid.lib uuid.lib comdlg32.lib
 if errorlevel 1 exit /b 1
 

@@ -1,33 +1,7 @@
 #include "KeyboardReader.h"
 #include "PluginConfig.h"
+#include "InputActivity.h"
 #include <windows.h>
-
-// 检测是否有任意键盘键被按下（Windows API，不对 HID 设备做任何写入，
-// 不影响键盘/接收器休眠；用于感知"键盘被唤醒/正在使用"）
-//
-// 全量扫描约 250 个虚拟键码本身不贵，但每 80ms 一轮、一天下来是几百万次调用。
-// 先用 GetLastInputInfo 粗筛：整个会话最近一次输入（键或鼠标）没有变化时，
-// 不可能有新的按键，直接返回 false —— 真正闲着的机器上每轮只剩一次极轻的查询。
-static bool AnyKeyPressed()
-{
-    static DWORD s_last_input_tick = 0;
-    LASTINPUTINFO li{};
-    li.cbSize = sizeof(li);
-    if (GetLastInputInfo(&li))
-    {
-        if (li.dwTime == s_last_input_tick)
-            return false;
-        s_last_input_tick = li.dwTime;
-    }
-
-    // 跳过鼠标键（0x01..0x07），只扫键盘键
-    for (int vk = 0x08; vk <= 0xFE; ++vk)
-    {
-        if (GetAsyncKeyState(vk) & 0x8000)
-            return true;
-    }
-    return false;
-}
 
 void KeyboardReader::WorkerLoop()
 {
@@ -45,7 +19,7 @@ void KeyboardReader::WorkerLoop()
         // ---- 按键状态采样（GetAsyncKeyState，纯 Windows API，零 HID 写入）----
         // 打字时每次按键间隔很短（< 60s），不会被误判为唤醒；
         // 只有闲置满 60 秒后的【首次】按键（键盘休眠后唤醒）才触发查询
-        bool key_down = AnyKeyPressed();
+        bool key_down = inputact::AnyKeyDown();
         bool wake = false;
         if (key_down)
         {

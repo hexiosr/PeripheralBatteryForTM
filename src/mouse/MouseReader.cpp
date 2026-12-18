@@ -1,27 +1,7 @@
 #include "MouseReader.h"
 #include "PluginConfig.h"
+#include "InputActivity.h"
 #include <windows.h>
-
-// 鼠标活动检测：光标移动 / 鼠标键（纯 Windows API，零 HID 写入，
-// 不影响鼠标与接收器休眠；用于感知"鼠标被唤醒/正在使用"）
-static bool MouseActivity(POINT& last_pos)
-{
-    POINT pt{};
-    GetCursorPos(&pt);
-    bool moved = (pt.x != last_pos.x || pt.y != last_pos.y);
-    last_pos = pt;
-    static const int keys[] = { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
-    bool clicked = false;
-    for (int k : keys)
-    {
-        if (GetAsyncKeyState(k) & 0x8000)
-        {
-            clicked = true;
-            break;
-        }
-    }
-    return moved || clicked;
-}
 
 // 采集：打开句柄 → QueryBattery（SetFeature 11 06 + GetFeature 读响应）→ 关闭。
 // 查询后释放句柄（即查即关，不长期持有，避免与官方驱动/网页驱动争用集合）；
@@ -60,7 +40,7 @@ void MouseReader::WorkerLoop()
         ULONGLONG now = GetTickCount64();
 
         // ---- 鼠标活动采样（GetCursorPos / GetAsyncKeyState，零 HID 写入）----
-        bool active = MouseActivity(last_pos);
+        bool active = inputact::MouseMovedOrClicked(last_pos);
         bool wake = false;
         if (active)
         {

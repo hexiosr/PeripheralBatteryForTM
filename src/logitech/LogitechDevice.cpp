@@ -1,8 +1,8 @@
 #include "LogitechDevice.h"
-#include <setupapi.h>
+#include "HidUtil.h"
+#include "OverlappedIo.h"
 #include <hidsdi.h>
 #include <hidpi.h>
-#include <vector>
 #include <cwctype>
 
 namespace {
@@ -13,26 +13,13 @@ constexpr WORD kFeatureVoltage = 0x1000; // BATTERY_VOLTAGE
 // 请求前把积压的输入帧读掉，避免把上一条响应当成这一次的
 void Drain(HANDLE h, int timeout_ms)
 {
+    const DWORD slice_timeout = timeout_ms / 4 > 0 ? (DWORD)(timeout_ms / 4) : 20;
     for (int i = 0; i < 8; ++i)
     {
-        OVERLAPPED ov{};
-        ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         BYTE tmp[64]{};
         DWORD rd = 0;
-        if (!ReadFile(h, tmp, sizeof(tmp), nullptr, &ov) && GetLastError() != ERROR_IO_PENDING)
-        {
-            CloseHandle(ov.hEvent);
-            return;
-        }
-        if (WaitForSingleObject(ov.hEvent, timeout_ms / 4 > 0 ? timeout_ms / 4 : 20) != WAIT_OBJECT_0)
-        {
-            CancelIo(h);
-            CloseHandle(ov.hEvent);
-            return;
-        }
-        GetOverlappedResult(h, &ov, &rd, FALSE);
-        CloseHandle(ov.hEvent);
-        if (rd == 0)
+        if (overlapped::Read(h, tmp, sizeof(tmp), slice_timeout, nullptr, &rd)
+            != overlapped::Result::Completed || rd == 0)
             return;
     }
 }
@@ -61,49 +48,25 @@ bool LogitechDevice::Open()
 {
     Close();
 
-    GUID hid_guid{};
-    HidD_GetHidGuid(&hid_guid);
-
-    HDEVINFO info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr,
-                                         DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (info == INVALID_HANDLE_VALUE)
-        return false;
-
     bool opened = false;
-    SP_DEVICE_INTERFACE_DATA ifd{};
-    ifd.cbSize = sizeof(ifd);
-    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(info, nullptr, &hid_guid, i, &ifd); ++i)
-    {
-        DWORD needed = 0;
-        SetupDiGetDeviceInterfaceDetailW(info, &ifd, nullptr, 0, &needed, nullptr);
-        if (needed == 0)
-            continue;
-
-        std::vector<BYTE> buf(needed);
-        auto* detail = reinterpret_cast<PSP_DEVICE_INTERFACE_DETAIL_DATA_W>(buf.data());
-        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
-        if (!SetupDiGetDeviceInterfaceDetailW(info, &ifd, detail, needed, nullptr, nullptr))
-            continue;
-
+    hidutil::VisitInterfaces([&](const wchar_t* path) {
         // 只认罗技：其他厂商的 HID 集合不必逐个开句柄
-        std::wstring path = detail->DevicePath;
         std::wstring lower = path;
         for (auto& ch : lower)
             ch = (wchar_t)towlower(ch);
         if (lower.find(L"vid_046d") == std::wstring::npos)
-            continue;
+            return false;
 
-        if (OpenEndpoint(path.c_str()))
+        if (OpenEndpoint(path))
         {
             // 这里只探测一次；失败也不要紧——鼠标可能在休眠，
             // 真正的槽位探测放到 QueryVoltage 里每轮重试
             FindBatterySlot(150);
             opened = true;
-            break;
+            return true;
         }
-    }
-
-    SetupDiDestroyDeviceInfoList(info);
+        return false;
+    });
     return opened;
 }
 
@@ -188,43 +151,19 @@ bool LogitechDevice::Request(BYTE dev, BYTE feature, BYTE function, const BYTE* 
             out[4 + i] = params[i];
     }
 
-    OVERLAPPED wov{};
-    wov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     DWORD written = 0;
-    if (!WriteFile(m_handle, out, sizeof(out), nullptr, &wov) && GetLastError() != ERROR_IO_PENDING)
-    {
-        CloseHandle(wov.hEvent);
+    if (overlapped::Write(m_handle, out, sizeof(out), timeout_ms, nullptr, &written)
+        != overlapped::Result::Completed)
         return false;
-    }
-    if (WaitForSingleObject(wov.hEvent, timeout_ms) != WAIT_OBJECT_0)
-    {
-        CancelIo(m_handle);
-        CloseHandle(wov.hEvent);
-        return false;
-    }
-    GetOverlappedResult(m_handle, &wov, &written, FALSE);
-    CloseHandle(wov.hEvent);
 
     // 只接受与本次请求对得上的帧；其余（上一条残留、广播通知）丢掉
     for (int attempt = 0; attempt < 5; ++attempt)
     {
-        OVERLAPPED rov{};
-        rov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         BYTE in[64]{};
         DWORD read = 0;
-        if (!ReadFile(m_handle, in, sizeof(in), nullptr, &rov) && GetLastError() != ERROR_IO_PENDING)
-        {
-            CloseHandle(rov.hEvent);
+        if (overlapped::Read(m_handle, in, sizeof(in), timeout_ms, nullptr, &read)
+            != overlapped::Result::Completed)
             return false;
-        }
-        if (WaitForSingleObject(rov.hEvent, timeout_ms) != WAIT_OBJECT_0)
-        {
-            CancelIo(m_handle);
-            CloseHandle(rov.hEvent);
-            return false;
-        }
-        GetOverlappedResult(m_handle, &rov, &read, FALSE);
-        CloseHandle(rov.hEvent);
 
         if (read < 6 || in[0] != kReportLong || in[1] != out[1])
             continue;

@@ -1,10 +1,10 @@
 #include "DualSenseDevice.h"
-#include <setupapi.h>
+#include "HidUtil.h"
+#include "OverlappedIo.h"
 #include <hidsdi.h>
 #include <hidpi.h>
 #include <cwctype>
 #include <string>
-#include <vector>
 
 // ---- DualSense 特征 ----
 static constexpr WORD   SONY_VID       = 0x054C;
@@ -69,48 +69,24 @@ static bool PathLooksLikeDualSense(const std::wstring& path)
 // 只会对候选路径 CreateFile，取到路径后立刻关句柄，不持有。
 static bool FindDualSensePath(std::wstring& out)
 {
-    GUID hid_guid{};
-    HidD_GetHidGuid(&hid_guid);
-    HDEVINFO dev_info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr,
-                                             DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (dev_info == INVALID_HANDLE_VALUE)
-        return false;
+    return hidutil::VisitInterfaces([&out](const wchar_t* path) {
+        const std::wstring candidate(path);
+        if (!PathLooksLikeDualSense(candidate))
+            return false; // 粗筛掉的集合完全不打开句柄
 
-    bool found = false;
-    SP_DEVICE_INTERFACE_DATA if_data{};
-    if_data.cbSize = sizeof(if_data);
-    for (DWORD index = 0; SetupDiEnumDeviceInterfaces(dev_info, nullptr, &hid_guid, index, &if_data); ++index)
-    {
-        DWORD required = 0;
-        SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, nullptr, 0, &required, nullptr);
-        if (required == 0)
-            continue;
-        std::vector<BYTE> buffer(required);
-        auto* detail = reinterpret_cast<PSP_DEVICE_INTERFACE_DETAIL_DATA_W>(buffer.data());
-        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
-        if (!SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, detail, required, nullptr, nullptr))
-            continue;
-
-        if (!PathLooksLikeDualSense(detail->DevicePath))
-            continue; // 粗筛掉的集合完全不打开句柄
-
-        HANDLE h = CreateFileW(detail->DevicePath,
+        HANDLE h = CreateFileW(path,
                                GENERIC_READ | GENERIC_WRITE,
                                FILE_SHARE_READ | FILE_SHARE_WRITE,
                                nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE)
-            continue;
+            return false;
         const bool ok = MatchesDualSense(h);
         CloseHandle(h);
-        if (ok)
-        {
-            out = detail->DevicePath;
-            found = true;
-            break;
-        }
-    }
-    SetupDiDestroyDeviceInfoList(dev_info);
-    return found;
+        if (!ok)
+            return false;
+        out = candidate;
+        return true;
+    });
 }
 
 DualSenseDevice::DualSenseDevice() = default;
@@ -233,49 +209,9 @@ bool DualSenseDevice::QueryBattery(BatteryReading& out, const std::atomic<bool>&
     // 超时/取消视为"暂无新数据"返回 false，线程继续跑 PnP 检测。
     BYTE buf[65] = { 0 };
     DWORD read = 0;
-    OVERLAPPED ov{};
-    ov.hEvent = CreateEvent(nullptr, TRUE, FALSE, nullptr);
-    if (!ov.hEvent)
-        return false;
-
-    BOOL ok = ReadFile(m_hDevice, buf, sizeof(buf), &read, &ov);
-    if (!ok && GetLastError() == ERROR_IO_PENDING)
-    {
-        ULONGLONG deadline = GetTickCount64() + timeout_ms;
-        bool completed = false;
-        while (true)
-        {
-            ULONGLONG now = GetTickCount64();
-            if (now >= deadline)
-                break;
-            DWORD slice = 100;
-            if (deadline - now < slice)
-                slice = static_cast<DWORD>(deadline - now);
-            if (WaitForSingleObject(ov.hEvent, slice) == WAIT_OBJECT_0)
-            {
-                completed = true;
-                break;
-            }
-            if (cancel.load())
-                break;
-        }
-        if (completed)
-        {
-            ok = GetOverlappedResult(m_hDevice, &ov, &read, FALSE);
-        }
-        else
-        {
-            // CancelIo 后必须等取消完成再返回，否则内核完成取消时
-            // 仍会写已销毁栈帧上的 OVERLAPPED
-            CancelIo(m_hDevice);
-            DWORD canceled = 0;
-            GetOverlappedResult(m_hDevice, &ov, &canceled, TRUE);
-            CloseHandle(ov.hEvent);
-            return false; // 超时/取消：手柄待机/休眠/断开，无新上报
-        }
-    }
-    CloseHandle(ov.hEvent);
-    if (!ok || read < POWER_BYTE + 1)
+    const overlapped::Result result =
+        overlapped::Read(m_hDevice, buf, sizeof(buf), timeout_ms, &cancel, &read, 100);
+    if (result != overlapped::Result::Completed || read < POWER_BYTE + 1)
         return false;
     return ParseInputReport(buf, (int)read, out);
 }

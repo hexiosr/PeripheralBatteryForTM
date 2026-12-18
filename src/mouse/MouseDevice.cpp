@@ -1,8 +1,7 @@
 #include "MouseDevice.h"
-#include <setupapi.h>
+#include "HidUtil.h"
 #include <hidsdi.h>
 #include <hidpi.h>
-#include <vector>
 
 // ---- A5 Ultra 2.4G 电量通道特征 ----
 static constexpr WORD   VENDOR_VID      = 0x3837; // 14391
@@ -24,36 +23,8 @@ bool MouseDevice::Open(const std::wstring& device_path)
     if (!device_path.empty())
         return OpenPath(device_path);
 
-    // 枚举 HID 设备接口，找 3837:100C 且 UsagePage=0xFF01
-    GUID hid_guid{};
-    HidD_GetHidGuid(&hid_guid);
-    HDEVINFO dev_info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr,
-                                             DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (dev_info == INVALID_HANDLE_VALUE)
-        return false;
-
-    bool found = false;
-    SP_DEVICE_INTERFACE_DATA if_data;
-    if_data.cbSize = sizeof(if_data);
-    for (DWORD index = 0; SetupDiEnumDeviceInterfaces(dev_info, nullptr, &hid_guid, index, &if_data); ++index)
-    {
-        DWORD required = 0;
-        SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, nullptr, 0, &required, nullptr);
-        if (required == 0)
-            continue;
-        std::vector<BYTE> buffer(required);
-        auto* detail = reinterpret_cast<PSP_DEVICE_INTERFACE_DETAIL_DATA_W>(buffer.data());
-        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
-        if (!SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, detail, required, nullptr, nullptr))
-            continue;
-        if (OpenPath(detail->DevicePath))
-        {
-            found = true;
-            break;
-        }
-    }
-    SetupDiDestroyDeviceInfoList(dev_info);
-    return found;
+    // 枚举 HID 接口，找 3837:100C 且 UsagePage=0xFF01 的电量通道
+    return hidutil::VisitInterfaces([this](const wchar_t* path) { return OpenPath(path); });
 }
 
 bool MouseDevice::OpenPath(const std::wstring& path)

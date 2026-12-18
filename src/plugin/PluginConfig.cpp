@@ -40,6 +40,37 @@ const StyleColorField kStyleColors[kStyleSlots] = {
     { L"color_red_light",    &DeviceStyle::red_light },
 };
 
+// 刷新策略整型项（键名 → 成员）：加载 / 保存 / 校验共用一张表，避免三处漏改。
+struct RefreshIntField
+{
+    const wchar_t* key;
+    int RefreshConfig::* member;
+    int lo, hi;
+};
+
+const RefreshIntField kRefreshFields[] = {
+    { L"kb_wake_ms",           &RefreshConfig::kb_wake_ms,           1000, 86400000 },
+    { L"kb_active_ms",         &RefreshConfig::kb_active_ms,         1000, 86400000 },
+    { L"kb_refresh_ms",        &RefreshConfig::kb_refresh_ms,        1000, 86400000 },
+    { L"kb_cooldown_ms",       &RefreshConfig::kb_cooldown_ms,       1000, 86400000 },
+    { L"kb_reconnect_ms",      &RefreshConfig::kb_reconnect_ms,      1000, 86400000 },
+    { L"ms_wake_ms",           &RefreshConfig::ms_wake_ms,           1000, 86400000 },
+    { L"ms_active_ms",         &RefreshConfig::ms_active_ms,         1000, 86400000 },
+    { L"ms_refresh_ms",        &RefreshConfig::ms_refresh_ms,        1000, 86400000 },
+    { L"ms_cooldown_ms",       &RefreshConfig::ms_cooldown_ms,       1000, 86400000 },
+    { L"k5_wake_ms",           &RefreshConfig::k5_wake_ms,           1000, 86400000 },
+    { L"k5_active_ms",         &RefreshConfig::k5_active_ms,         1000, 86400000 },
+    { L"k5_refresh_ms",        &RefreshConfig::k5_refresh_ms,        1000, 86400000 },
+    { L"k5_cooldown_ms",       &RefreshConfig::k5_cooldown_ms,       1000, 86400000 },
+    { L"g7_offline_ms",        &RefreshConfig::g7_offline_ms,        1000, 86400000 },
+    { L"g7_reset_ms",          &RefreshConfig::g7_reset_ms,          1000, 86400000 },
+    { L"g7_reconnect_ms",      &RefreshConfig::g7_reconnect_ms,      1000, 86400000 },
+    { L"g7_read_timeout_ms",   &RefreshConfig::g7_read_timeout_ms,    100, 60000 },
+    { L"ds_pnp_ms",            &RefreshConfig::ds_pnp_ms,            1000, 600000 },
+    { L"ds_read_ms",           &RefreshConfig::ds_read_ms,           1000, 86400000 },
+    { L"lg_poll_ms",           &RefreshConfig::lg_poll_ms,            500, 600000 },
+};
+
 int Clamp(int v, int lo, int hi)
 {
     if (v < lo) return lo;
@@ -171,26 +202,8 @@ void PluginConfig::Load()
         m_style[i] = DeviceStyle{};
 
     const std::wstring& p = m_path;
-    m_refresh.kb_wake_ms = ReadIntValue(p, L"kb_wake_ms", m_refresh.kb_wake_ms, 1000, 86400000);
-    m_refresh.kb_active_ms = ReadIntValue(p, L"kb_active_ms", m_refresh.kb_active_ms, 1000, 86400000);
-    m_refresh.kb_refresh_ms = ReadIntValue(p, L"kb_refresh_ms", m_refresh.kb_refresh_ms, 1000, 86400000);
-    m_refresh.kb_cooldown_ms = ReadIntValue(p, L"kb_cooldown_ms", m_refresh.kb_cooldown_ms, 1000, 86400000);
-    m_refresh.kb_reconnect_ms = ReadIntValue(p, L"kb_reconnect_ms", m_refresh.kb_reconnect_ms, 1000, 86400000);
-    m_refresh.ms_wake_ms = ReadIntValue(p, L"ms_wake_ms", m_refresh.ms_wake_ms, 1000, 86400000);
-    m_refresh.ms_active_ms = ReadIntValue(p, L"ms_active_ms", m_refresh.ms_active_ms, 1000, 86400000);
-    m_refresh.ms_refresh_ms = ReadIntValue(p, L"ms_refresh_ms", m_refresh.ms_refresh_ms, 1000, 86400000);
-    m_refresh.ms_cooldown_ms = ReadIntValue(p, L"ms_cooldown_ms", m_refresh.ms_cooldown_ms, 1000, 86400000);
-    m_refresh.k5_wake_ms = ReadIntValue(p, L"k5_wake_ms", m_refresh.k5_wake_ms, 1000, 86400000);
-    m_refresh.k5_active_ms = ReadIntValue(p, L"k5_active_ms", m_refresh.k5_active_ms, 1000, 86400000);
-    m_refresh.k5_refresh_ms = ReadIntValue(p, L"k5_refresh_ms", m_refresh.k5_refresh_ms, 1000, 86400000);
-    m_refresh.k5_cooldown_ms = ReadIntValue(p, L"k5_cooldown_ms", m_refresh.k5_cooldown_ms, 1000, 86400000);
-    m_refresh.g7_offline_ms = ReadIntValue(p, L"g7_offline_ms", m_refresh.g7_offline_ms, 1000, 86400000);
-    m_refresh.g7_reset_ms = ReadIntValue(p, L"g7_reset_ms", m_refresh.g7_reset_ms, 1000, 86400000);
-    m_refresh.g7_reconnect_ms = ReadIntValue(p, L"g7_reconnect_ms", m_refresh.g7_reconnect_ms, 1000, 86400000);
-    m_refresh.g7_read_timeout_ms = ReadIntValue(p, L"g7_read_timeout_ms", m_refresh.g7_read_timeout_ms, 100, 60000);
-    m_refresh.ds_pnp_ms = ReadIntValue(p, L"ds_pnp_ms", m_refresh.ds_pnp_ms, 1000, 600000);
-    m_refresh.ds_read_ms = ReadIntValue(p, L"ds_read_ms", m_refresh.ds_read_ms, 1000, 86400000);
-    m_refresh.lg_poll_ms = ReadIntValue(p, L"lg_poll_ms", m_refresh.lg_poll_ms, 500, 600000);
+    for (const RefreshIntField& f : kRefreshFields)
+        m_refresh.*f.member = ReadIntValue(p, f.key, m_refresh.*f.member, f.lo, f.hi);
 
     // 全局布局
     m_layout.sep_w = ReadIntValue(p, L"sep_w", m_layout.sep_w, 0, 60);
@@ -255,26 +268,8 @@ void PluginConfig::Save()
     SanitizeLocked();
 
     const std::wstring& p = m_path;
-    WriteInt(p, kSection, L"kb_wake_ms", m_refresh.kb_wake_ms);
-    WriteInt(p, kSection, L"kb_active_ms", m_refresh.kb_active_ms);
-    WriteInt(p, kSection, L"kb_refresh_ms", m_refresh.kb_refresh_ms);
-    WriteInt(p, kSection, L"kb_cooldown_ms", m_refresh.kb_cooldown_ms);
-    WriteInt(p, kSection, L"kb_reconnect_ms", m_refresh.kb_reconnect_ms);
-    WriteInt(p, kSection, L"ms_wake_ms", m_refresh.ms_wake_ms);
-    WriteInt(p, kSection, L"ms_active_ms", m_refresh.ms_active_ms);
-    WriteInt(p, kSection, L"ms_refresh_ms", m_refresh.ms_refresh_ms);
-    WriteInt(p, kSection, L"ms_cooldown_ms", m_refresh.ms_cooldown_ms);
-    WriteInt(p, kSection, L"k5_wake_ms", m_refresh.k5_wake_ms);
-    WriteInt(p, kSection, L"k5_active_ms", m_refresh.k5_active_ms);
-    WriteInt(p, kSection, L"k5_refresh_ms", m_refresh.k5_refresh_ms);
-    WriteInt(p, kSection, L"k5_cooldown_ms", m_refresh.k5_cooldown_ms);
-    WriteInt(p, kSection, L"g7_offline_ms", m_refresh.g7_offline_ms);
-    WriteInt(p, kSection, L"g7_reset_ms", m_refresh.g7_reset_ms);
-    WriteInt(p, kSection, L"g7_reconnect_ms", m_refresh.g7_reconnect_ms);
-    WriteInt(p, kSection, L"g7_read_timeout_ms", m_refresh.g7_read_timeout_ms);
-    WriteInt(p, kSection, L"ds_pnp_ms", m_refresh.ds_pnp_ms);
-    WriteInt(p, kSection, L"ds_read_ms", m_refresh.ds_read_ms);
-    WriteInt(p, kSection, L"lg_poll_ms", m_refresh.lg_poll_ms);
+    for (const RefreshIntField& f : kRefreshFields)
+        WriteInt(p, kSection, f.key, m_refresh.*f.member);
 
     WriteInt(p, kSection, L"sep_w", m_layout.sep_w);
     WriteInt(p, kSection, L"pad_lr", m_layout.pad_lr);
@@ -361,26 +356,8 @@ void PluginConfig::SetAll(const RefreshConfig& refresh, const LayoutConfig& layo
 
 void PluginConfig::SanitizeLocked()
 {
-    m_refresh.kb_wake_ms = Clamp(m_refresh.kb_wake_ms, 1000, 86400000);
-    m_refresh.kb_active_ms = Clamp(m_refresh.kb_active_ms, 1000, 86400000);
-    m_refresh.kb_refresh_ms = Clamp(m_refresh.kb_refresh_ms, 1000, 86400000);
-    m_refresh.kb_cooldown_ms = Clamp(m_refresh.kb_cooldown_ms, 1000, 86400000);
-    m_refresh.kb_reconnect_ms = Clamp(m_refresh.kb_reconnect_ms, 1000, 86400000);
-    m_refresh.ms_wake_ms = Clamp(m_refresh.ms_wake_ms, 1000, 86400000);
-    m_refresh.ms_active_ms = Clamp(m_refresh.ms_active_ms, 1000, 86400000);
-    m_refresh.ms_refresh_ms = Clamp(m_refresh.ms_refresh_ms, 1000, 86400000);
-    m_refresh.ms_cooldown_ms = Clamp(m_refresh.ms_cooldown_ms, 1000, 86400000);
-    m_refresh.k5_wake_ms = Clamp(m_refresh.k5_wake_ms, 1000, 86400000);
-    m_refresh.k5_active_ms = Clamp(m_refresh.k5_active_ms, 1000, 86400000);
-    m_refresh.k5_refresh_ms = Clamp(m_refresh.k5_refresh_ms, 1000, 86400000);
-    m_refresh.k5_cooldown_ms = Clamp(m_refresh.k5_cooldown_ms, 1000, 86400000);
-    m_refresh.g7_offline_ms = Clamp(m_refresh.g7_offline_ms, 1000, 86400000);
-    m_refresh.g7_reset_ms = Clamp(m_refresh.g7_reset_ms, 1000, 86400000);
-    m_refresh.g7_reconnect_ms = Clamp(m_refresh.g7_reconnect_ms, 1000, 86400000);
-    m_refresh.g7_read_timeout_ms = Clamp(m_refresh.g7_read_timeout_ms, 100, 60000);
-    m_refresh.ds_pnp_ms = Clamp(m_refresh.ds_pnp_ms, 1000, 600000);
-    m_refresh.ds_read_ms = Clamp(m_refresh.ds_read_ms, 1000, 86400000);
-    m_refresh.lg_poll_ms = Clamp(m_refresh.lg_poll_ms, 500, 600000);
+    for (const RefreshIntField& f : kRefreshFields)
+        m_refresh.*f.member = Clamp(m_refresh.*f.member, f.lo, f.hi);
 
     m_layout.sep_w = Clamp(m_layout.sep_w, 0, 60);
     m_layout.pad_lr = Clamp(m_layout.pad_lr, 0, 20);

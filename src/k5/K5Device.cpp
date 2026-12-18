@@ -1,5 +1,6 @@
 #include "K5Device.h"
-#include <setupapi.h>
+#include "HidUtil.h"
+#include "OverlappedIo.h"
 #include <hidsdi.h>
 #include <hidpi.h>
 #include <vector>
@@ -53,36 +54,8 @@ bool K5Device::Open(const std::wstring& device_path)
     if (!device_path.empty())
         return OpenPath(device_path);
 
-    // 枚举 HID 设备接口，逐个试开；通道特征不符的在 OpenPath 里被否掉
-    GUID hid_guid{};
-    HidD_GetHidGuid(&hid_guid);
-    HDEVINFO dev_info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr,
-                                             DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (dev_info == INVALID_HANDLE_VALUE)
-        return false;
-
-    bool found = false;
-    SP_DEVICE_INTERFACE_DATA if_data;
-    if_data.cbSize = sizeof(if_data);
-    for (DWORD index = 0; SetupDiEnumDeviceInterfaces(dev_info, nullptr, &hid_guid, index, &if_data); ++index)
-    {
-        DWORD required = 0;
-        SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, nullptr, 0, &required, nullptr);
-        if (required == 0)
-            continue;
-        std::vector<BYTE> buffer(required);
-        auto* detail = reinterpret_cast<PSP_DEVICE_INTERFACE_DETAIL_DATA_W>(buffer.data());
-        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
-        if (!SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, detail, required, nullptr, nullptr))
-            continue;
-        if (OpenPath(detail->DevicePath))
-        {
-            found = true;
-            break;
-        }
-    }
-    SetupDiDestroyDeviceInfoList(dev_info);
-    return found;
+    // 枚举 HID 接口，逐个试开；通道特征不符的在 OpenPath 里被否掉
+    return hidutil::VisitInterfaces([this](const wchar_t* path) { return OpenPath(path); });
 }
 
 bool K5Device::OpenPath(const std::wstring& path)
@@ -148,66 +121,19 @@ bool K5Device::ReadReport(BYTE* buf, DWORD len, DWORD timeout_ms,
                           const std::atomic<bool>& cancel, DWORD& got)
 {
     got = 0;
-    OVERLAPPED ov{};
-    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!ov.hEvent)
-        return false;
-
-    BOOL ok = ReadFile(m_hDevice, buf, len, &got, &ov);
-    if (!ok && GetLastError() == ERROR_IO_PENDING)
-    {
-        ok = FALSE;
-        // 50ms 一片地等：Stop 之后最多 50ms 就能退出，不会拖住 join
-        for (DWORD waited = 0; waited < timeout_ms && !cancel.load(); waited += 50)
-        {
-            if (WaitForSingleObject(ov.hEvent, 50) == WAIT_OBJECT_0)
-            {
-                ok = GetOverlappedResult(m_hDevice, &ov, &got, FALSE);
-                break;
-            }
-        }
-        if (!ok)
-        {
-            // 取消后必须等这一笔 IO 真正完成，缓冲区才能交回调用方复用
-            CancelIo(m_hDevice);
-            WaitForSingleObject(ov.hEvent, 200);
-            GetOverlappedResult(m_hDevice, &ov, &got, FALSE);
-        }
-    }
-    CloseHandle(ov.hEvent);
-    return ok != FALSE && got > 0;
+    // 50ms 一片地等：Stop 之后最多 50ms 就能退出，不会拖住 join
+    const overlapped::Result result =
+        overlapped::Read(m_hDevice, buf, len, timeout_ms, &cancel, &got, 50);
+    return result == overlapped::Result::Completed && got > 0;
 }
 
 bool K5Device::WriteReport(const BYTE* buf, DWORD len, DWORD timeout_ms,
                            const std::atomic<bool>& cancel)
 {
-    OVERLAPPED ov{};
-    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!ov.hEvent)
-        return false;
-
     DWORD wrote = 0;
-    BOOL ok = WriteFile(m_hDevice, buf, len, &wrote, &ov);
-    if (!ok && GetLastError() == ERROR_IO_PENDING)
-    {
-        ok = FALSE;
-        for (DWORD waited = 0; waited < timeout_ms && !cancel.load(); waited += 50)
-        {
-            if (WaitForSingleObject(ov.hEvent, 50) == WAIT_OBJECT_0)
-            {
-                ok = GetOverlappedResult(m_hDevice, &ov, &wrote, FALSE);
-                break;
-            }
-        }
-        if (!ok)
-        {
-            CancelIo(m_hDevice);
-            WaitForSingleObject(ov.hEvent, 200);
-            GetOverlappedResult(m_hDevice, &ov, &wrote, FALSE);
-        }
-    }
-    CloseHandle(ov.hEvent);
-    return ok != FALSE && wrote > 0;
+    const overlapped::Result result =
+        overlapped::Write(m_hDevice, buf, len, timeout_ms, &cancel, &wrote, 50);
+    return result == overlapped::Result::Completed && wrote > 0;
 }
 
 bool K5Device::ParseResponse(const BYTE* frame, int len, BatteryReading& out)
