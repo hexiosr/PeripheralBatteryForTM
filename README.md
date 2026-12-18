@@ -13,9 +13,8 @@
 | 迈从（MCHOSE）K5 Ultra 2.4G 鼠标 | HID `VID_3837 / PID_1018`，UsagePage `0xFF01`，报告 `0x4D` | 输入报告 `[20]`，充电码 `[19]`（1 充电 / 2 充满） | 首次与唤醒时各查一次，使用中每 5 秒一次；鼠标休眠时设备回忙帧，保留最后读数 |
 | 盖世小鸡（GameSir）G7 Pro 手柄 | `\\.\XboxGIP` 总线，只读旁观 | Status 消息，低 2 位为 4 档，bit4 为充电 | 不发查询；90 秒无消息视为断开 |
 | PS5 DualSense 手柄 | USB HID `VID_054C / PID_0CE6`（需 [DS5Dongle](https://github.com/awalol/DS5Dongle) 桥接） | Input Report `0x01` 的 `byte[53]`，低 4 位档位 0~10，高 4 位充电状态 | 每 2 秒枚举在位状态，在位时每 60 秒读一次 |
-| 罗技（Logitech）2.4G 鼠标 | 接收器 `VID_046D`，HID++ 2.0 `BATTERY_VOLTAGE` | 电压毫伏；采样点在内部二极管后，显示时补 0.15 V | 每 2 秒查一次；鼠标休眠时接收器不回包，保留上次读数 |
 
-G7 Pro 只有 4 档，精确值走未公开的私有协议。罗技只报电压，设置里可选显示电压或电量环（百分比）；分界分别按毫伏和百分比调。
+G7 Pro 只有 4 档，精确值走未公开的私有协议。
 
 两只迈从鼠标（A5 Ultra / K5 Ultra）可以同时插着：各占一条显示、各用各的刷新间隔，读取线程按接收器 PID 分流，不会都去抢枚举到的第一只。只插一只时另一只显示 `--`，在设置里取消勾选即可隐藏。
 
@@ -48,6 +47,17 @@ build.bat
 
 ## 更新日志
 
+### 0.1.5
+
+- 移除罗技（Logitech）2.4G 鼠标支持及相关的电压显示、电压分界配置
+- 设备实现统一整理到 `src/devices/`，目录按型号命名（g87 / a5_ultra / k5_ultra / g7_pro / ds5）
+- 设备索引按默认名称字母序重排：0 DS5、1 GAMESIR G7 Pro、2 MCHOSE A5 Ultra、3 MCHOSE G87、4 MCHOSE K5 Ultra
+- 默认只勾选 DS5，其余设备默认不勾选
+- 默认设备名加品牌前缀：MCHOSE G87、MCHOSE A5 Ultra、MCHOSE K5 Ultra、GAMESIR G7 Pro、DS5
+- 新增：双击任务栏电量区域打开显示设置（可在「全局布局」中关闭）
+- 设置对话框设备列表按设备名宽度自适应，默认名不再被截断
+- 注意：设备索引已变化，旧版 `PeripheralBattery.ini` 中的勾选、排序与外观配置会对应到不同设备，建议删除旧配置或点「恢复默认」
+
 ### 0.1.4
 
 - 重构：拆分 `Plugin.cpp` 为调度核心、显示合成、设置对话框三个部分；绘图实现与公开声明分离
@@ -74,7 +84,7 @@ build.bat
 
 ### 0.1.0
 
-- 首个版本：G87 键盘、A5 Ultra 鼠标、G7 Pro / DualSense 手柄、罗技 2.4G 鼠标
+- 首个版本：G87 键盘、A5 Ultra 鼠标、G7 Pro / DualSense 手柄
 
 ## License
 

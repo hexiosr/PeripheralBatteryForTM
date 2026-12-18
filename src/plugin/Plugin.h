@@ -16,13 +16,12 @@
 #include "DualSenseReader.h"
 #include "G7Reader.h"
 #include "K5Reader.h"
-#include "LogitechReader.h"
 #include <string>
 #include <vector>
 
 // 读取器表在构造函数里按设备索引手工填满：数量变了必须回来补表，
 // 所以这里用断言把它变成编译错误，而不是运行到空指针才崩。
-static_assert(kDeviceCount == 6, "新增设备时同步 Plugin 的 m_readers 与 DeviceList.h 的 kDeviceMeta");
+static_assert(kDeviceCount == 5, "新增设备时同步 Plugin 的 m_readers 与 DeviceList.h 的 kDeviceMeta");
 
 class Plugin : public ITMPlugin
 {
@@ -73,9 +72,9 @@ private:
 
     void RefreshDisplay();
     void BuildValueText(const BatterySnapshot& snap, std::wstring& out, const std::wstring& no_read,
-                        bool bars_only, bool voltage_only, bool volt_percent);
+                        bool bars_only);
     void BuildTooltip(const std::wstring& label, const wchar_t* icon, const BatterySnapshot& snap,
-                      bool volt_percent, std::wstring& out);
+                      std::wstring& out);
 
 private:
     static Plugin m_instance;
@@ -85,13 +84,12 @@ private:
     MouseReader m_mouse_reader;
     DualSenseReader m_ds_reader;
     G7Reader m_g7_reader;
-    LogitechReader m_lg_reader;
     K5Reader m_k5_reader;
     IBatteryReader* m_readers[kDeviceCount] = {}; // 设备索引 → 读取器（构造时填满）
     bool m_reader_started[kDeviceCount] = {};     // 各设备 Reader 是否已启动（勾选才查询）
 
     ITrafficMonitor* m_app = nullptr;
-    bool m_show[kDeviceCount] = {};    // 设备勾选状态（构造时全部置 true）
+    bool m_show[kDeviceCount] = {};    // 设备勾选状态（默认只勾选 DS5，见 DeviceList.h）
     int m_order[kDeviceCount] = {};    // 显示顺序（设备索引，默认按字母序）
     bool m_dlg_show[kDeviceCount];     // 选项对话框工作副本
     int m_dlg_order[kDeviceCount];
@@ -102,8 +100,8 @@ private:
     bool m_placeholder = false;
 
     // UI 线程缓存（由 DataRequired 更新，PeripheralItem::GetItemValueText 读取）
-    std::wstring m_value_text = L"G87: --% | A5 Ultra: --% | G7 Pro: --% | DS5: --% | M230: -- | K5 Ultra: --%";
-    std::wstring m_sample_text = L"G87: 100%\u26A1 | A5 Ultra: 100%\u26A1 | G7 Pro: \u25AE\u25AE\u25AE\u25AE\u26A1 | DS5: 100%\u26A1 | M230: 1.50V | K5 Ultra: 100%\u26A1";
+    std::wstring m_value_text = L"DS5: --% | GAMESIR G7 Pro: --% | MCHOSE A5 Ultra: --% | MCHOSE G87: --% | MCHOSE K5 Ultra: --%";
+    std::wstring m_sample_text = L"DS5: 100%\u26A1 | GAMESIR G7 Pro: \u25AE\u25AE\u25AE\u25AE\u26A1 | MCHOSE A5 Ultra: 100%\u26A1 | MCHOSE G87: 100%\u26A1 | MCHOSE K5 Ultra: 100%\u26A1";
     std::wstring m_tooltip;
 
     // 上面这组显示状态被数据线程写、绘制线程读，必须整体锁住。

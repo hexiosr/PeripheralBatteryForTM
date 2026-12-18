@@ -1,8 +1,8 @@
 @echo off
 rem ============================================================
 rem PeripheralBattery - build script
-rem Battery display plugin for TrafficMonitor: keyboard, mouse, gamepad
-rem and Logitech HID++ mice, combined into one taskbar item.
+rem Battery display plugin for TrafficMonitor: keyboard, mouse and gamepad,
+rem combined into one taskbar item.
 rem
 rem Requirements:
 rem   Visual Studio with "Desktop development with C++"
@@ -84,24 +84,23 @@ rem only add ~160 KB with no benefit.
 rem /Gy /Gw keep every function / data item in its own section so the linker
 rem can drop the unused ones (/OPT:REF) and fold duplicates (/OPT:ICF).
 cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MD /Gy /Gw /W3 ^
-    /I"%ROOT%src\common" /I"%ROOT%src\keyboard" /I"%ROOT%src\mouse" ^
-    /I"%ROOT%src\dualsense" /I"%ROOT%src\g7" /I"%ROOT%src\logitech" /I"%ROOT%src\k5" ^
+    /I"%ROOT%src\common" ^
+    /I"%ROOT%src\devices\g87" /I"%ROOT%src\devices\a5_ultra" ^
+    /I"%ROOT%src\devices\ds5" /I"%ROOT%src\devices\g7_pro" /I"%ROOT%src\devices\k5_ultra" ^
     /I"%ROOT%src\plugin" ^
     "%ROOT%src\common\HidUtil.cpp" ^
     "%ROOT%src\common\InputActivity.cpp" ^
     "%ROOT%src\common\OverlappedIo.cpp" ^
-    "%ROOT%src\keyboard\KeyboardDevice.cpp" ^
-    "%ROOT%src\keyboard\KeyboardReader.cpp" ^
-    "%ROOT%src\mouse\MouseDevice.cpp" ^
-    "%ROOT%src\mouse\MouseReader.cpp" ^
-    "%ROOT%src\dualsense\DualSenseDevice.cpp" ^
-    "%ROOT%src\dualsense\DualSenseReader.cpp" ^
-    "%ROOT%src\g7\G7Device.cpp" ^
-    "%ROOT%src\g7\G7Reader.cpp" ^
-    "%ROOT%src\k5\K5Device.cpp" ^
-    "%ROOT%src\k5\K5Reader.cpp" ^
-    "%ROOT%src\logitech\LogitechDevice.cpp" ^
-    "%ROOT%src\logitech\LogitechReader.cpp" ^
+    "%ROOT%src\devices\g87\KeyboardDevice.cpp" ^
+    "%ROOT%src\devices\g87\KeyboardReader.cpp" ^
+    "%ROOT%src\devices\a5_ultra\MouseDevice.cpp" ^
+    "%ROOT%src\devices\a5_ultra\MouseReader.cpp" ^
+    "%ROOT%src\devices\ds5\DualSenseDevice.cpp" ^
+    "%ROOT%src\devices\ds5\DualSenseReader.cpp" ^
+    "%ROOT%src\devices\g7_pro\G7Device.cpp" ^
+    "%ROOT%src\devices\g7_pro\G7Reader.cpp" ^
+    "%ROOT%src\devices\k5_ultra\K5Device.cpp" ^
+    "%ROOT%src\devices\k5_ultra\K5Reader.cpp" ^
     "%ROOT%src\plugin\PluginConfig.cpp" ^
     "%ROOT%src\plugin\PeripheralItem.cpp" ^
     "%ROOT%src\plugin\BatteryDraw.cpp" ^
@@ -121,7 +120,7 @@ link /nologo /DLL /OUT:PeripheralBattery.dll /SUBSYSTEM:WINDOWS /OPT:REF /OPT:IC
     KeyboardDevice.obj KeyboardReader.obj ^
     MouseDevice.obj MouseReader.obj ^
     DualSenseDevice.obj DualSenseReader.obj ^
-    G7Device.obj G7Reader.obj LogitechDevice.obj LogitechReader.obj ^
+    G7Device.obj G7Reader.obj ^
     K5Device.obj K5Reader.obj ^
     HidUtil.obj InputActivity.obj OverlappedIo.obj ^
     PluginConfig.obj ^

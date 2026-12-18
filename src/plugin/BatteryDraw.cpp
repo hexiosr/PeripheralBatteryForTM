@@ -211,16 +211,6 @@ COLORREF LevelColor(int percent, bool dark, const DeviceStyle& c)
     return dark ? c.red_dark : c.red_light;
 }
 
-// 电压分档着色：传入补偿后的显示电压，直接套用玩家设置的两档电压分界
-COLORREF VoltColor(int mv, bool dark, const DeviceStyle& c)
-{
-    if (mv >= c.volt_high_mv)
-        return dark ? c.green_dark : c.green_light;
-    if (mv >= c.volt_low_mv)
-        return dark ? c.yellow_dark : c.yellow_light;
-    return dark ? c.red_dark : c.red_light;
-}
-
 // 圆环轨道色：比背景略亮的灰，不抢电量弧
 COLORREF TrackColor(bool dark)
 {
@@ -263,8 +253,6 @@ SegMetrics MeasureSeg(HDC hdc, const DeviceDisplay& d, int avail_h = 0)
     {
         if (d.percent >= 0)
             s.value_w = s.ring.dia;
-        else if (!d.value_text.empty())
-            s.value_w = TextW(hdc, d.value_text.c_str()) + 4;
         else
             s.value_w = TextW(hdc, c.no_read.c_str()) + 4;
     }
@@ -509,7 +497,7 @@ void DrawSegments(HDC dc, int x, int y, int h, bool dark,
         }
 
         // 名称: （未连接时与数值一起弱化）
-        const bool has_value = (d.percent >= 0) || !d.value_text.empty();
+        const bool has_value = (d.percent >= 0);
         SetTextColor(dc, has_value ? text_col : muted_col);
         {
             RECT rcName{ cx, y, cx + m.name_w + 2, y + h };
@@ -555,14 +543,6 @@ void DrawSegments(HDC dc, int x, int y, int h, bool dark,
                     DrawPercent(dc, value_x, y, h, m.ring.dia, m.num, d.percent, dark, s);
                 }
             }
-        }
-        else if (!d.value_text.empty())
-        {
-            // 只有电压的设备（罗技）：不画环，直接显示读数，颜色按电压分档
-            SetTextColor(dc, VoltColor(d.millivolt, dark, s));
-            RECT rcVal{ value_x, y, value_x + m.value_w, y + h };
-            DrawTextW(dc, d.value_text.c_str(), -1, &rcVal,
-                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         else
         {

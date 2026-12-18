@@ -14,21 +14,25 @@ Plugin Plugin::m_instance;
 Plugin::Plugin()
 {
     // 设备索引 → 读取器（数量变化由 Plugin.h 的 static_assert 拦下）
-    m_readers[0] = &m_key_reader;   // G87
-    m_readers[1] = &m_mouse_reader; // A5 Ultra
-    m_readers[2] = &m_g7_reader;    // G7 Pro
-    m_readers[3] = &m_ds_reader;    // DS5
-    m_readers[4] = &m_lg_reader;    // M230
-    m_readers[5] = &m_k5_reader;    // K5 Ultra
+    m_readers[0] = &m_ds_reader;    // DS5
+    m_readers[1] = &m_g7_reader;    // GAMESIR G7 Pro
+    m_readers[2] = &m_mouse_reader; // MCHOSE A5 Ultra
+    m_readers[3] = &m_key_reader;   // MCHOSE G87
+    m_readers[4] = &m_k5_reader;    // MCHOSE K5 Ultra
 
     // 预填显示数组：首次 DataRequired 之前，自绘也能按完整布局计算宽度
     for (int i = 0; i < kDeviceCount; ++i)
     {
-        m_show[i] = true;
+        m_show[i] = kDefaultShow[i];
         m_order[i] = kDefaultOrder[i];
-        m_display[i].name = PluginConfig::Instance().Name(i);
     }
-    m_display_count = kDeviceCount;
+    m_display_count = 0;
+    for (int i = 0; i < kDeviceCount; ++i)
+    {
+        const int dev = m_order[i];
+        if (m_show[dev])
+            m_display[m_display_count++].name = PluginConfig::Instance().Name(dev);
+    }
 }
 
 Plugin& Plugin::Instance()
@@ -172,8 +176,8 @@ void Plugin::LoadConfig()
     {
         wchar_t key[16];
         swprintf_s(key, L"show%d", d);
-        m_show[d] = true;
-        if (GetPrivateProfileStringW(L"Options", key, L"1", buf, 16, path.c_str()) > 0)
+        m_show[d] = kDefaultShow[d];
+        if (GetPrivateProfileStringW(L"Options", key, kDefaultShow[d] ? L"1" : L"0", buf, 16, path.c_str()) > 0)
             m_show[d] = (buf[0] == L'1');
     }
 
@@ -292,7 +296,7 @@ void Plugin::DlgRestoreDefault()
 {
     for (int d = 0; d < kDeviceCount; ++d)
     {
-        m_dlg_show[d] = true;
+        m_dlg_show[d] = kDefaultShow[d];
         m_dlg_order[d] = kDefaultOrder[d];
     }
 }

@@ -63,13 +63,12 @@ void Plugin::RefreshDisplay()
         const bool live = s.has_device && s.online && s.valid;
 
         std::wstring txt;
-        BuildValueText(s, txt, styles[dev].no_read, kDeviceMeta[dev].bars_only,
-                       kDeviceMeta[dev].voltage_only, styles[dev].volt_percent);
+        BuildValueText(s, txt, styles[dev].no_read, kDeviceMeta[dev].bars_only);
         if (!val.empty())
             val += L" | ";
         val += tc.name[dev] + L": " + txt;
 
-        BuildTooltip(tc.name[dev], kDeviceMeta[dev].tip_icon, s, styles[dev].volt_percent, tip);
+        BuildTooltip(tc.name[dev], kDeviceMeta[dev].tip_icon, s, tip);
         tip += L'\n';
 
         // 自绘数据：未连接 / 暂无读数 → 空圆环 + --（手柄与键鼠一致）
@@ -79,29 +78,8 @@ void Plugin::RefreshDisplay()
         d.style = styles[dev];
         if (live)
         {
-            if (kDeviceMeta[dev].voltage_only && styles[dev].volt_percent)
-            {
-                // 选了「显示百分比」：和其余设备一样画环 + 数字
-                if (s.millivolt > 0)
-                    d.percent = VoltPercentOf(VoltShownMv(s.millivolt));
-            }
-            else if (kDeviceMeta[dev].voltage_only)
-            {
-                // 只有电压：不画环，直接显示读数（颜色由绘制层按电压分档）
-                if (s.millivolt > 0)
-                {
-                    const int mv = VoltShownMv(s.millivolt);
-                    wchar_t buf[32];
-                    swprintf_s(buf, L"%d.%02dV", mv / 1000, (mv % 1000) / 10);
-                    d.value_text = buf;
-                    d.millivolt = mv;
-                }
-            }
-            else
-            {
-                d.percent = s.percent;
-                d.charging = s.charging;
-            }
+            d.percent = s.percent;
+            d.charging = s.charging;
         }
     }
     if (!tip.empty())
@@ -117,10 +95,7 @@ void Plugin::RefreshDisplay()
         if (!sample.empty())
             sample += L" | ";
         sample += tc.name[dev] + L": ";
-        if (kDeviceMeta[dev].voltage_only)
-            sample += styles[dev].volt_percent ? L"100%" : L"1.50V";
-        else
-            sample += kDeviceMeta[dev].bars_only ? L"\u25AE\u25AE\u25AE\u25AE\u26A1" : L"100%\u26A1";
+        sample += kDeviceMeta[dev].bars_only ? L"\u25AE\u25AE\u25AE\u25AE\u26A1" : L"100%\u26A1";
     }
 
     // 全部取消勾选：保留占位项，任务栏上仍有点击区域可右键打开设置
@@ -179,30 +154,11 @@ void Plugin::CopyDisplay(std::vector<DeviceDisplay>& out) const
 // 任务栏数值：普通设备显示百分比；只有粗档的设备（G7 Pro）用电池图标
 //  ▮▮▮▮ = 满   ▮▮▮▯ = 高   ▮▮▯▯ = 中   ▮▯▯▯ = 低   ⚡ 后缀 = 充电中
 void Plugin::BuildValueText(const BatterySnapshot& snap, std::wstring& out, const std::wstring& no_read,
-                            bool bars_only, bool voltage_only, bool volt_percent)
+                            bool bars_only)
 {
     if (!snap.has_device || !snap.online || !snap.valid)
     {
         out = no_read; // 未找到设备 / 离线 / 暂无有效读数
-        return;
-    }
-
-    // 只报电压的设备：默认显示补偿后的电压（见 kLgVoltOffsetMv），
-    // 也可以在设置里改成显示百分比（设备真实电压刻度 → 0~100）
-    if (voltage_only)
-    {
-        if (snap.millivolt <= 0)
-        {
-            out = no_read;
-            return;
-        }
-        const int mv = VoltShownMv(snap.millivolt);
-        wchar_t buf[32];
-        if (volt_percent)
-            swprintf_s(buf, L"%d%%", VoltPercentOf(mv));
-        else
-            swprintf_s(buf, L"%d.%02dV", mv / 1000, (mv % 1000) / 10);
-        out = buf;
         return;
     }
 
@@ -257,7 +213,7 @@ static void AppendUpdatedAgo(const BatterySnapshot& snap, std::wstring& out)
 // 悬停提示为一行式：图标 型号：状态 · 更新时间
 // 各设备的提示格式一致，只有图标不同，图标由 kDeviceMeta 传入
 void Plugin::BuildTooltip(const std::wstring& label, const wchar_t* icon, const BatterySnapshot& snap,
-                          bool volt_percent, std::wstring& out)
+                          std::wstring& out)
 {
     out += icon;
     out += label;
@@ -270,16 +226,7 @@ void Plugin::BuildTooltip(const std::wstring& label, const wchar_t* icon, const 
     }
 
     wchar_t buf[32];
-    if (snap.percent < 0 && snap.millivolt > 0)
-    {
-        const int mv = VoltShownMv(snap.millivolt);
-        // 百分比模式下把电压一并给出，方便对照电池标签
-        if (volt_percent)
-            swprintf_s(buf, L"：%d%%（%d.%02d V）", VoltPercentOf(mv), mv / 1000, (mv % 1000) / 10);
-        else
-            swprintf_s(buf, L"：%d.%02d V", mv / 1000, (mv % 1000) / 10);
-    }
-    else if (snap.charging)
+    if (snap.charging)
         swprintf_s(buf, L"：%d%% \u26A1充电中", snap.percent); // ⚡
     else
         swprintf_s(buf, L"：%d%%", snap.percent);

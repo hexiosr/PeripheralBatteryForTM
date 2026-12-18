@@ -9,20 +9,27 @@
 // 不会再出现「只改常量、别处还是 4」的静默越界。
 // ============================================================
 
-constexpr int kDeviceCount = 6;
+constexpr int kDeviceCount = 5;
 
-// 默认显示顺序（设备索引）：按型号名首字母 A → Z
-constexpr int kDefaultOrder[] = { 1, 3, 2, 0, 5, 4 };
+// 默认显示顺序（设备索引）：索引本身即按默认显示名字母序排列
+constexpr int kDefaultOrder[] = { 0, 1, 2, 3, 4 };
 
 // 默认显示名（与设备索引一一对应，玩家可在“显示设置”里改）
-// 索引 1 与 5 是两只迈从鼠标（A5 Ultra 走经典协议、K5 Ultra 走 0x4D 新协议），
+// 索引 2 与 4 是两只迈从鼠标（A5 Ultra 走经典协议、K5 Ultra 走 0x4D 新协议），
 // 各自一条任务栏条目；只插一只时另一只显示 --，可在设置里取消勾选。
-constexpr const wchar_t* kDefaultDeviceNames[] = { L"G87", L"A5 Ultra", L"G7 Pro", L"DS5", L"M230", L"K5 Ultra" };
+constexpr const wchar_t* kDefaultDeviceNames[] = {
+    L"DS5", L"GAMESIR G7 Pro", L"MCHOSE A5 Ultra", L"MCHOSE G87", L"MCHOSE K5 Ultra"
+};
+
+// 默认勾选状态：只默认显示 DS5，其余设备默认不勾选
+constexpr bool kDefaultShow[] = { true, false, false, false, false };
 
 static_assert(sizeof(kDefaultOrder) / sizeof(kDefaultOrder[0]) == kDeviceCount,
               "DeviceList.h: kDefaultOrder 的项数与 kDeviceCount 不一致");
 static_assert(sizeof(kDefaultDeviceNames) / sizeof(kDefaultDeviceNames[0]) == kDeviceCount,
               "DeviceList.h: kDefaultDeviceNames 的项数与 kDeviceCount 不一致");
+static_assert(sizeof(kDefaultShow) / sizeof(kDefaultShow[0]) == kDeviceCount,
+              "DeviceList.h: kDefaultShow 的项数与 kDeviceCount 不一致");
 
 // 悬停提示的设备图标前缀（GDI 字体链接渲染为单色符号；
 // emoji 为 UTF-16 代理对，\u 转义不允许代理区字符，须用 \x 逐值书写）
@@ -36,16 +43,14 @@ struct DeviceMeta
 {
     const wchar_t* tip_icon;
     bool bars_only;
-    bool voltage_only; // 只报电压（罗技）：任务栏显示 1.35V，不画圆环
 };
 
 const DeviceMeta kDeviceMeta[] = {
-    { kTipIconKb,  false, false }, // 0 G87
-    { kTipIconMs,  false, false }, // 1 A5 Ultra
-    { kTipIconPad, true,  false }, // 2 G7 Pro
-    { kTipIconPad, false, false }, // 3 DS5
-    { kTipIconMs,  false, true  }, // 4 M230（罗技，只报电压）
-    { kTipIconMs,  false, false }, // 5 K5 Ultra
+    { kTipIconPad, false }, // 0 DS5
+    { kTipIconPad, true  }, // 1 GAMESIR G7 Pro
+    { kTipIconMs,  false }, // 2 MCHOSE A5 Ultra
+    { kTipIconKb,  false }, // 3 MCHOSE G87
+    { kTipIconMs,  false }, // 4 MCHOSE K5 Ultra
 };
 
 static_assert(sizeof(kDeviceMeta) / sizeof(kDeviceMeta[0]) == kDeviceCount,

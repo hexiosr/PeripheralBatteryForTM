@@ -115,3 +115,15 @@ void PeripheralItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_m
         return;
     batdraw::DrawSegments((HDC)hDC, x, y, h, dark_mode, list.data(), (int)list.size(), lay);
 }
+
+int PeripheralItem::OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag)
+{
+    // 双击任务栏电量区域：按全局设置决定是否打开「显示设置」对话框。
+    // 返回非 0 表示事件已处理，宿主不再做默认响应（如切换任务栏条目等）。
+    if (type == MT_DBCLICKED && PluginConfig::Instance().Layout().dblclick_open)
+    {
+        Plugin::Instance().ShowOptionsDialog(hWnd);
+        return 1;
+    }
+    return 0;
+}

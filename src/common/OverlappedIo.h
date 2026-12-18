@@ -2,11 +2,11 @@
 // ============================================================
 // OverlappedIo.h —— 可超时 / 可取消的重叠 I/O 公共封装
 //
-// 键盘、K5、DualSense、G7、罗技各自手写过 WaitForSingleObject + CancelIo。
+// 键盘、K5、DualSense、G7 各自手写过 WaitForSingleObject + CancelIo。
 // 统一后：
 //   - 句柄必须以 FILE_FLAG_OVERLAPPED 打开；
 //   - 超时或取消时先 CancelIo，再等 I/O 真正完成才返回，避免内核仍在使用
-//     已离开作用域的 OVERLAPPED（罗技 Request 的旧实现就漏了这一步）；
+//     已离开作用域的 OVERLAPPED；
 //   - 分片等待期间检查 cancel，Stop() 后线程能尽快退出。
 // ============================================================
 #include <windows.h>

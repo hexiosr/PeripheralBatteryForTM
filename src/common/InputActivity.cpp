@@ -39,12 +39,3 @@ bool inputact::MouseMovedOrClicked(POINT& last_pos)
     }
     return moved;
 }
-
-bool inputact::CursorMoved(POINT& last_pos)
-{
-    POINT pt{};
-    GetCursorPos(&pt);
-    const bool moved = (pt.x != last_pos.x || pt.y != last_pos.y);
-    last_pos = pt;
-    return moved;
-}

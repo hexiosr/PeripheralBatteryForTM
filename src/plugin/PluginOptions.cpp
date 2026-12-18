@@ -41,18 +41,17 @@ constexpr UINT IDC_LBL_COLORHEAD0 = 727;// 727..728：深色 / 浅色任务栏
 constexpr UINT IDC_LBL_NOREAD = 729;    // 「无数据时显示」
 // ID 一律按 kDeviceCount / kRefFieldsCount 留足区间：
 // 加设备或加刷新项时，越界会撞上下一段，症状是某个标签被顶掉
-constexpr int kRefFieldsCount = 20;
+constexpr int kRefFieldsCount = 19;
 constexpr UINT IDC_LBL_REF0 = 730;      // 730..759：刷新策略标签（20 项，留到 30 项）
 constexpr UINT IDC_LBL_CAP_COLOR = 780; // 「电量配色」小标题
 constexpr UINT IDC_LBL_GLOBAL = 781;    // 「全局布局」分组标签
-constexpr UINT IDC_LBL_NUMV0 = 782;     // 782..783：电压设备的高 / 中电量电压标签（与 NUM0/1 同位置互斥）
 constexpr UINT IDC_REF0 = 800;          // 800..859：刷新策略（20 项，留到 60 项）
 constexpr UINT IDC_NUM0 = 880;          // 880..903：外观数值 dev*4 + i（6 设备 = 24）
 constexpr UINT IDC_NOREAD0 = 910;       // 910..915：无数据时显示的文本（按设备）
 constexpr UINT IDC_SHOW_SEP = 916;      // 显示设备分隔线（全局）
+constexpr UINT IDC_DBLCLICK_OPEN = 917; // 双击任务栏电量区域打开显示设置（全局）
 constexpr UINT IDC_SHOWPCT0 = 920;      // 920..925：显示百分号（按设备）
 constexpr UINT IDC_LAY0 = 930;          // 930：设备间距 / 931：左右边距（全局）
-constexpr UINT IDC_SHOWVOLTPCT0 = 935;  // 935..940：只报电压的设备「显示百分比」（按设备，与上面同位置互斥）
 constexpr UINT IDC_COLOR0 = 950;        // 950..985：外观配色 dev*6 + slot（RRGGBB）
 
 constexpr COLORREF kDlgBg = RGB(247, 247, 248);
@@ -64,6 +63,7 @@ int g_dpi = 96;
 int S(int v) { return MulDiv(v, g_dpi, 96); }
 
 int Max2(int a, int b) { return a > b ? a : b; }
+int Min2(int a, int b) { return a < b ? a : b; }
 
 // 显示设置的整体布局。
 // 结构：浅灰画布上两张白色圆角卡片——
@@ -110,7 +110,8 @@ struct DlgLayout
     // 底部
     int global_y = 0, global_h = 34;
     int g_cap_x = 0, g_cap_w = 0, g_sep_x = 0;           // 「全局布局」与它后面的竖分隔线
-    int g_lbl_x[2] = {}, g_lbl_w = 0, g_ed_x[2] = {}, g_ed_w = 0, g_chk_x = 0;
+    int g_lbl_x[2] = {}, g_lbl_w = 0, g_ed_x[2] = {}, g_ed_w = 0;
+    int g_chk_x = 0, g_chk_w = 0, g_chk2_x = 0, g_chk2_w = 0;
     int bottom_y = 0;
 };
 DlgLayout g_lay;
@@ -125,52 +126,50 @@ struct RefField
     const wchar_t* label;
     int lo, hi;
     int RefreshConfig::* member;
-    int dev;             // 所属设备（0..3），决定落在哪一张设备卡片里
+    int dev;             // 所属设备（0..kDeviceCount-1），决定落在哪一张设备卡片里
     const wchar_t* tip;  // 鼠标悬停时的说明
 };
 
 // 刷新策略：每个设备一张卡片，卡片标题用玩家自定义的设备名，其中每行一项
 const RefField kRefFields[kRefFieldsCount] = {
-    { L"休眠判定", 1, 86400, &RefreshConfig::kb_wake_ms, 0,
+    { L"休眠判定", 1, 86400, &RefreshConfig::kb_wake_ms, 3,
       L"闲置满这么多秒后的第一次按键算唤醒，并立刻查询一次电量；连续打字时不会误触发。默认 60 秒。" },
-    { L"使用判定", 1, 86400, &RefreshConfig::kb_active_ms, 0,
+    { L"使用判定", 1, 86400, &RefreshConfig::kb_active_ms, 3,
       L"最近这么多秒内有按键就算正在使用，期间按「刷新间隔」查询。默认 30 秒。" },
-    { L"刷新间隔", 1, 86400, &RefreshConfig::kb_refresh_ms, 0,
+    { L"刷新间隔", 1, 86400, &RefreshConfig::kb_refresh_ms, 3,
       L"使用中每隔这么多秒查询一次电量。默认 5 秒。" },
-    { L"最短查询间隔", 1, 86400, &RefreshConfig::kb_cooldown_ms, 0,
+    { L"最短查询间隔", 1, 86400, &RefreshConfig::kb_cooldown_ms, 3,
       L"两次查询之间至少隔这么多秒，防止刚唤醒就连续查询。默认 2 秒。" },
-    { L"重试间隔", 1, 86400, &RefreshConfig::kb_reconnect_ms, 0,
+    { L"重试间隔", 1, 86400, &RefreshConfig::kb_reconnect_ms, 3,
       L"设备打不开（接收器没插好或被占用）时隔多久重试；期间保留最后一次读数。默认 3 秒。" },
-    { L"休眠判定", 1, 86400, &RefreshConfig::ms_wake_ms, 1,
+    { L"休眠判定", 1, 86400, &RefreshConfig::ms_wake_ms, 2,
       L"这么久没有移动或点击后的第一次操作算唤醒，并立刻采集一次电量。默认 120 秒。" },
-    { L"使用判定", 1, 86400, &RefreshConfig::ms_active_ms, 1,
+    { L"使用判定", 1, 86400, &RefreshConfig::ms_active_ms, 2,
       L"最近这么多秒内有移动、滚轮或点击就算正在使用，期间按「刷新间隔」采集。默认 30 秒。" },
-    { L"刷新间隔", 1, 86400, &RefreshConfig::ms_refresh_ms, 1,
+    { L"刷新间隔", 1, 86400, &RefreshConfig::ms_refresh_ms, 2,
       L"使用中每隔这么多秒采集一次电量。默认 5 秒。" },
-    { L"最短查询间隔", 1, 86400, &RefreshConfig::ms_cooldown_ms, 1,
+    { L"最短查询间隔", 1, 86400, &RefreshConfig::ms_cooldown_ms, 2,
       L"两次采集之间至少隔这么多秒。默认 2 秒。" },
-    { L"休眠判定", 1, 86400, &RefreshConfig::k5_wake_ms, 5,
+    { L"休眠判定", 1, 86400, &RefreshConfig::k5_wake_ms, 4,
       L"这只鼠标这么久没有移动或点击后的第一次操作算唤醒，并立刻采集一次电量。默认 120 秒。" },
-    { L"使用判定", 1, 86400, &RefreshConfig::k5_active_ms, 5,
+    { L"使用判定", 1, 86400, &RefreshConfig::k5_active_ms, 4,
       L"最近这么多秒内有移动、滚轮或点击就算正在使用，期间按「刷新间隔」采集。默认 30 秒。" },
-    { L"刷新间隔", 1, 86400, &RefreshConfig::k5_refresh_ms, 5,
+    { L"刷新间隔", 1, 86400, &RefreshConfig::k5_refresh_ms, 4,
       L"使用中每隔这么多秒采集一次电量。默认 5 秒。" },
-    { L"最短查询间隔", 1, 86400, &RefreshConfig::k5_cooldown_ms, 5,
+    { L"最短查询间隔", 1, 86400, &RefreshConfig::k5_cooldown_ms, 4,
       L"两次采集之间至少隔这么多秒。默认 2 秒。" },
-    { L"断开判定", 1, 86400, &RefreshConfig::g7_offline_ms, 2,
+    { L"断开判定", 1, 86400, &RefreshConfig::g7_offline_ms, 1,
       L"超过这么多秒收不到手柄消息就认为已断开，任务栏显示 --。默认 90 秒。" },
-    { L"重新识别", 1, 86400, &RefreshConfig::g7_reset_ms, 2,
+    { L"重新识别", 1, 86400, &RefreshConfig::g7_reset_ms, 1,
       L"超过这么多秒没消息就重新识别手柄（换接收器或换手柄后能重新认上）。应小于「断开判定」。默认 60 秒。" },
-    { L"重试间隔", 1, 86400, &RefreshConfig::g7_reconnect_ms, 2,
+    { L"重试间隔", 1, 86400, &RefreshConfig::g7_reconnect_ms, 1,
       L"GIP 总线打不开（驱动未就绪）时隔多久重试。默认 3 秒。" },
-    { L"读取超时", 1, 60, &RefreshConfig::g7_read_timeout_ms, 2,
+    { L"读取超时", 1, 60, &RefreshConfig::g7_read_timeout_ms, 1,
       L"单次等待手柄消息的最长时间，超时即视为这一轮没有消息。默认 1 秒。" },
-    { L"连接检查", 1, 600, &RefreshConfig::ds_pnp_ms, 3,
+    { L"连接检查", 1, 600, &RefreshConfig::ds_pnp_ms, 0,
       L"每隔这么多秒检查手柄是否还在系统中，不在则显示 --。默认 2 秒。" },
-    { L"读取间隔", 1, 86400, &RefreshConfig::ds_read_ms, 3,
+    { L"读取间隔", 1, 86400, &RefreshConfig::ds_read_ms, 0,
       L"手柄在位时每隔这么多秒读一次电量；刚接入会立刻读一次。默认 60 秒。" },
-    { L"查询间隔", 1, 600, &RefreshConfig::lg_poll_ms, 4,
-      L"每隔这么多秒向接收器查一次电压。鼠标休眠时接收器不回包，这属于正常，会保留上次读数，鼠标一动就能刷新。默认 2 秒。" },
 };
 
 // 外观数值（每台设备各一份）
@@ -228,15 +227,8 @@ COLORREF DeviceStyle::* const kColorMembers[kColorCount] = {
 const wchar_t* const kNoReadLabel = L"无数据时显示";
 const wchar_t* const kColorCaption = L"电量配色";
 const wchar_t* const kShowSepLabel = L"显示设备分隔线";
+const wchar_t* const kDblClickLabel = L"双击打开显示设置";
 const wchar_t* const kShowPctLabel = L"显示百分号";
-const wchar_t* const kShowVoltPctLabel = L"显示电量环";
-
-// 只报电压的设备显示电压时，两组数值分界换成电压（毫伏），与 % 那套互斥
-const wchar_t* const kNumVoltLabels[2] = { L"高电量电压 mV", L"中电量电压 mV" };
-const wchar_t* const kNumVoltTips[2] = {
-    L"显示电压大于等于该值时使用高电量颜色。填补偿后的毫伏，新碱性电池约 1500。",
-    L"显示电压大于等于该值（且低于高电量电压）时使用中电量颜色，再低为低电量颜色。",
-};
 const wchar_t* const kAppCaption = L"外观";  // 卡片内的分段标题
 constexpr size_t kNoReadMax = 15;
 constexpr size_t kDevNameMax = 31;
@@ -294,7 +286,17 @@ void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
     const int edit_min = Max2(MeasureText(hdc, font, L"86400", nullptr) + S(20), S(60));
 
     // ---- 左卡片：列表最小宽 与 两个并排按钮 取较宽者 ----
-    const int list_min_w = Max2(MeasureText(hdc, font, L"外设电量显示", nullptr) + S(30), S(146));
+    // 列表行文字比正文大两档，且左边要让出复选框（40px）：按当前设备名实测宽度，
+    // 避免默认名（如 MCHOSE K5 Ultra）被截断；自定义超长名仍由 DT_END_ELLIPSIS 兜底
+    int list_min_w = Max2(MeasureText(hdc, font, L"外设电量显示", nullptr) + S(30), S(146));
+    {
+        const TextConfig tc = PluginConfig::Instance().Text();
+        HFONT list_font = g_list_font ? g_list_font : font;
+        for (int i = 0; i < kDeviceCount; ++i)
+            list_min_w = Max2(list_min_w,
+                              MeasureText(hdc, list_font, tc.name[i].c_str(), nullptr) + S(40) + S(16));
+        list_min_w = Min2(list_min_w, S(260)); // 超长自定义名不把窗口撑得太宽
+    }
     L.half_w = S(84);
     const int btn_col_w = L.half_w * 2 + S(8);
     L.left_content = Max2(list_min_w, btn_col_w);
@@ -303,9 +305,6 @@ void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
     // ---- 右卡片：页签内各块的横向度量 ----
     for (int i = 0; i < kNumFieldsCount; ++i)
         L.num_lbl_w[i % 2] = Max2(L.num_lbl_w[i % 2], MeasureText(hdc, font, kNumFields[i].label, nullptr));
-    // 电压设备的两档分界换成「高/中电量电压 mV」，同位置互斥，取两者较宽
-    for (int i = 0; i < 2; ++i)
-        L.num_lbl_w[i] = Max2(L.num_lbl_w[i], MeasureText(hdc, font, kNumVoltLabels[i], nullptr));
     L.num_lbl_w[0] += S(8);
     L.num_lbl_w[1] += S(8);
     L.num_edit_w = Max2(MeasureText(hdc, font, L"100", nullptr) + S(20), S(52));
@@ -327,9 +326,7 @@ void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
     L.ref_col_gap = col_gap;
     const int ref_w = 2 * (L.ref_lbl_w + lbl_gap + L.ref_edit_w) + L.ref_col_gap;
 
-    // 「显示百分号」与「显示百分比」同位置互斥，宽度取两者较宽者
-    L.pct_w = Max2(MeasureText(hdc, font, kShowPctLabel, nullptr),
-                   MeasureText(hdc, font, kShowVoltPctLabel, nullptr)) + S(28);
+    L.pct_w = MeasureText(hdc, font, kShowPctLabel, nullptr) + S(28);
     L.noread_lbl_w = MeasureText(hdc, font, kNoReadLabel, nullptr) + S(8);
     L.noread_edit_w = Max2(MeasureText(hdc, font, L"--", nullptr) + S(20), S(56));
     const int bottom_w = L.pct_w + S(18) + L.noread_lbl_w + lbl_gap + L.noread_edit_w;
@@ -423,6 +420,11 @@ void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
     L.g_lbl_x[1] = L.g_ed_x[0] + L.g_ed_w + S(18);
     L.g_ed_x[1] = L.g_lbl_x[1] + L.g_lbl_w + lbl_gap;
     L.g_chk_x = L.g_ed_x[1] + L.g_ed_w + S(24);
+    L.g_chk_w = MeasureText(hdc, font, kShowSepLabel, nullptr) + S(24);
+    L.g_chk2_x = L.g_chk_x + L.g_chk_w + S(16);
+    L.g_chk2_w = MeasureText(hdc, font, kDblClickLabel, nullptr) + S(24);
+    // 全局布局行比上方卡片区宽时补宽窗口，避免最后一个开关被裁掉
+    L.w = Max2(L.w, L.g_chk2_x + L.g_chk2_w + L.margin);
 
     ReleaseDC(hDlg, hdc);
 }
@@ -654,21 +656,15 @@ void FillAdvancedFields(HWND hDlg, const RefreshConfig& r, const LayoutConfig& l
     for (int i = 0; i < kLayoutFieldsCount; ++i)
         SetIntText(GetDlgItem(hDlg, IDC_LAY0 + i), lay.*kLayoutFields[i].member);
     CheckDlgButton(hDlg, IDC_SHOW_SEP, lay.show_sep ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hDlg, IDC_DBLCLICK_OPEN, lay.dblclick_open ? BST_CHECKED : BST_UNCHECKED);
 
     for (int dev = 0; dev < kDeviceCount; ++dev)
     {
         const DeviceStyle& s = styles[dev];
-        // 电压设备显示电压时，前两格填电压分界（mV）；显示电量环时就是普通百分比分界
-        const bool volt_mode = kDeviceMeta[dev].voltage_only && !s.volt_percent;
         for (int i = 0; i < kNumFieldsCount; ++i)
-        {
-            int v = s.*kNumFields[i].member;
-            if (volt_mode && i < 2)
-                v = (i == 0) ? s.volt_high_mv : s.volt_low_mv;
-            SetIntText(GetDlgItem(hDlg, IDC_NUM0 + dev * kNumFieldsCount + i), v);
-        }
+            SetIntText(GetDlgItem(hDlg, IDC_NUM0 + dev * kNumFieldsCount + i),
+                       s.*kNumFields[i].member);
         CheckDlgButton(hDlg, IDC_SHOWPCT0 + dev, s.show_pct_sign ? BST_CHECKED : BST_UNCHECKED);
-        CheckDlgButton(hDlg, IDC_SHOWVOLTPCT0 + dev, s.volt_percent ? BST_CHECKED : BST_UNCHECKED);
         for (int i = 0; i < kColorCount; ++i)
         {
             const int idx = dev * kColorCount + i;
@@ -719,14 +715,8 @@ void SyncDetailVisible(HWND hDlg)
     };
 
     // 外观页签：标签只有一份，随页签整体显隐
-    // 电压设备在「显示电压」模式下，前两格标签换成「高/中电量电压 mV」
-    const bool volt_labels = g_cur_dev >= 0 && g_cur_dev < kDeviceCount &&
-                             kDeviceMeta[g_cur_dev].voltage_only &&
-                             IsDlgButtonChecked(hDlg, IDC_SHOWVOLTPCT0 + g_cur_dev) != BST_CHECKED;
     for (int i = 0; i < kNumFieldsCount; ++i)
-        show(IDC_LBL_NUM0 + i, app && !(volt_labels && i < 2));
-    for (int i = 0; i < 2; ++i)
-        show(IDC_LBL_NUMV0 + i, app && volt_labels);
+        show(IDC_LBL_NUM0 + i, app);
     for (int i = 0; i < kColorRowsCount; ++i)
         show(IDC_LBL_COLORROW0 + i, app);
     for (int i = 0; i < 2; ++i)
@@ -749,9 +739,7 @@ void SyncDetailVisible(HWND hDlg)
         for (int i = 0; i < kColorCount; ++i)
             show(IDC_COLOR0 + dev * kColorCount + i, on_app);
         show(IDC_NOREAD0 + dev, on_app);
-        // 两个开关占同一格：电压设备显示「显示百分比」，其余显示「显示百分号」
-        show(IDC_SHOWPCT0 + dev, on_app && !kDeviceMeta[dev].voltage_only);
-        show(IDC_SHOWVOLTPCT0 + dev, on_app && kDeviceMeta[dev].voltage_only);
+        show(IDC_SHOWPCT0 + dev, on_app);
         for (int i = 0; i < kRefFieldsCount; ++i)
             if (kRefFields[i].dev == dev)
                 show(IDC_REF0 + i, on_ref);
@@ -760,23 +748,6 @@ void SyncDetailVisible(HWND hDlg)
     // 页签按钮重绘选中态
     InvalidateRect(GetDlgItem(hDlg, IDC_TAB_APP), nullptr, TRUE);
     InvalidateRect(GetDlgItem(hDlg, IDC_TAB_REF), nullptr, TRUE);
-}
-
-// 只取值、不校验也不报错（切换显示模式时换算用，非法输入直接跳过）
-bool ParseEditInt(HWND edit, int& out)
-{
-    if (!edit)
-        return false;
-    wchar_t buf[32]{};
-    GetWindowTextW(edit, buf, 32);
-    wchar_t* end = nullptr;
-    long v = wcstol(buf, &end, 10);
-    while (*end == L' ' || *end == L'\t')
-        ++end;
-    if (end == buf || *end != L'\0')
-        return false;
-    out = static_cast<int>(v);
-    return true;
 }
 
 bool ReadIntField(HWND hDlg, HWND edit, const wchar_t* label, int lo, int hi,
@@ -856,9 +827,10 @@ bool ReadAdvancedFields(HWND hDlg)
                           kLayoutFields[i].lo, kLayoutFields[i].hi, L" ", lay.*kLayoutFields[i].member))
             return false;
     lay.show_sep = IsDlgButtonChecked(hDlg, IDC_SHOW_SEP) == BST_CHECKED;
+    lay.dblclick_open = IsDlgButtonChecked(hDlg, IDC_DBLCLICK_OPEN) == BST_CHECKED;
 
     // 每台设备各一份外观：从当前配置起拷贝，
-    // 这样当前模式没在界面上暴露的字段（如电压设备的百分比分界）不会被重置成默认值
+    // 这样当前模式没在界面上暴露的字段不会被重置成默认值
     DeviceStyle styles[kDeviceCount];
     for (int dev = 0; dev < kDeviceCount; ++dev)
         styles[dev] = PluginConfig::Instance().Style(dev);
@@ -866,47 +838,18 @@ bool ReadAdvancedFields(HWND hDlg)
     {
         const std::wstring prefix = PluginConfig::Instance().Name(dev) + L" ";
         DeviceStyle& s = styles[dev];
-        const bool is_volt = kDeviceMeta[dev].voltage_only;
+        s.show_pct_sign = IsDlgButtonChecked(hDlg, IDC_SHOWPCT0 + dev) == BST_CHECKED;
 
-        // 先定下显示模式，它决定前两格填的是百分比还是毫伏
-        if (is_volt)
-            s.volt_percent = IsDlgButtonChecked(hDlg, IDC_SHOWVOLTPCT0 + dev) == BST_CHECKED;
-        else
-            s.show_pct_sign = IsDlgButtonChecked(hDlg, IDC_SHOWPCT0 + dev) == BST_CHECKED;
-
-        const bool volt_mode = is_volt && !s.volt_percent;
         for (int i = 0; i < kNumFieldsCount; ++i)
         {
-            const bool as_mv = volt_mode && i < 2;
-            const std::wstring label = prefix + (as_mv ? kNumVoltLabels[i] : kNumFields[i].label);
-            const int lo = as_mv ? 700 : kNumFields[i].lo;
-            const int hi = as_mv ? 2000 : kNumFields[i].hi;
+            const std::wstring label = prefix + kNumFields[i].label;
             int v = 0;
             if (!ReadIntField(hDlg, GetDlgItem(hDlg, IDC_NUM0 + dev * kNumFieldsCount + i),
-                              label.c_str(), lo, hi, L" ", v))
+                              label.c_str(), kNumFields[i].lo, kNumFields[i].hi, L" ", v))
                 return false;
-            if (as_mv)
-            {
-                if (i == 0)
-                    s.volt_high_mv = v;
-                else
-                    s.volt_low_mv = v;
-            }
-            else
-            {
-                s.*kNumFields[i].member = v;
-            }
+            s.*kNumFields[i].member = v;
         }
-        if (volt_mode)
-        {
-            if (s.volt_low_mv >= s.volt_high_mv)
-            {
-                WarnField(hDlg, GetDlgItem(hDlg, IDC_NUM0 + dev * kNumFieldsCount + 1),
-                          std::wstring(L"“") + prefix + L"”的「中电量电压」必须小于「高电量电压」。");
-                return false;
-            }
-        }
-        else if (s.level_low >= s.level_high)
+        if (s.level_low >= s.level_high)
         {
             WarnField(hDlg, GetDlgItem(hDlg, IDC_NUM0 + dev * kNumFieldsCount + 1),
                       std::wstring(L"“") + prefix + L"”的「中电量分界 %」必须小于「高电量分界 %」。");
@@ -1303,32 +1246,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 PickChipColor(hwnd, (int)id - (int)IDC_COLOR0);
                 return TRUE;
             }
-            // 「显示电量环」勾选变化：前两格在百分比 / 毫伏之间换算，标签跟着换，
-            // 免得切一次模式就把已经调好的分界点重置成默认值
-            if (HIWORD(wp) == BN_CLICKED && id >= IDC_SHOWVOLTPCT0 &&
-                id < IDC_SHOWVOLTPCT0 + (UINT)kDeviceCount)
-            {
-                const int dev = (int)id - (int)IDC_SHOWVOLTPCT0;
-                if (dev == g_cur_dev)
-                {
-                    const bool pct_mode = IsDlgButtonChecked(hwnd, id) == BST_CHECKED;
-                    for (int i = 0; i < 2; ++i)
-                    {
-                        HWND ed = GetDlgItem(hwnd, IDC_NUM0 + dev * kNumFieldsCount + i);
-                        int v = 0;
-                        if (!ParseEditInt(ed, v))
-                            continue;
-                        // 百分比最大 100、毫伏最小 700，按数值大小区分当前语义
-                        if (pct_mode && v > 200)
-                            v = VoltPercentOf(v);
-                        else if (!pct_mode && v <= 200)
-                            v = kVoltEmptyMv + v * (kVoltFullMv - kVoltEmptyMv) / 100;
-                        SetIntText(ed, v);
-                    }
-                    SyncDetailVisible(hwnd);
-                }
-                return TRUE;
-            }
             // 回车 / Esc 在改名输入框里先结束改名，不触发确定 / 关窗
             if (id == IDOK && g_name_edit)
             {
@@ -1697,12 +1614,6 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         const int y = L.body_y + row * L.field_step;
         HWND lbl = mkStatic(IDC_LBL_NUM0 + i, kNumFields[i].label, lx, y, L.num_lbl_w[col]);
         addTip(lbl, kNumFields[i].tip);
-        if (i < 2)
-        {
-            // 电压设备显示电压时用这组标签，与上面同位置互斥
-            HWND vl = mkStatic(IDC_LBL_NUMV0 + i, kNumVoltLabels[i], lx, y, L.num_lbl_w[col]);
-            addTip(vl, kNumVoltTips[i]);
-        }
         for (int dev = 0; dev < kDeviceCount; ++dev)
             addTip(mkEdit(IDC_NUM0 + dev * kNumFieldsCount + i,
                           lx + L.num_lbl_w[col] + S(6), y, L.num_edit_w),
@@ -1734,15 +1645,11 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         }
     }
 
-    // ---------- 外观页签底部：显示百分号 / 显示百分比 + 无数据文案 ----------
-    // 两个开关占同一格：只报电压的设备（M230）用「显示百分比」，其余设备用「显示百分号」
+    // ---------- 外观页签底部：显示百分号 + 无数据文案 ----------
     for (int dev = 0; dev < kDeviceCount; ++dev)
     {
         addTip(mkCheck(IDC_SHOWPCT0 + dev, kShowPctLabel, cx, L.pct_y, L.pct_w),
                L"任务栏双行显示时生效，默认开启。只影响这一台设备。");
-        HWND vp = mkCheck(IDC_SHOWVOLTPCT0 + dev, kShowVoltPctLabel, cx, L.pct_y, L.pct_w);
-        if (kDeviceMeta[dev].voltage_only)
-            addTip(vp, L"关闭时显示电压，开启时按电压换算成百分比（满电 100%）。只影响这一台设备。");
     }
     {
         const int nx = cx + L.pct_w + S(18);
@@ -1783,9 +1690,10 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
             addTip(lbl, kLayoutFields[i].tip);
             addTip(ed, kLayoutFields[i].tip);
         }
-        HWND sep = mkCheck(IDC_SHOW_SEP, kShowSepLabel, L.g_chk_x, y,
-                           L.w - L.g_chk_x - L.margin - L.pad);
+        HWND sep = mkCheck(IDC_SHOW_SEP, kShowSepLabel, L.g_chk_x, y, L.g_chk_w);
         addTip(sep, L"关闭后设备之间只保留间距，不画竖线。所有设备共用。");
+        HWND dbl = mkCheck(IDC_DBLCLICK_OPEN, kDblClickLabel, L.g_chk2_x, y, L.g_chk2_w);
+        addTip(dbl, L"开启后双击任务栏上的电量区域可直接打开本显示设置。");
     }
 
     FillAdvancedFields(hDlg);

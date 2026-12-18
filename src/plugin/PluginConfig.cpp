@@ -19,8 +19,6 @@ struct StyleIntField
 const StyleIntField kStyleInts[] = {
     { L"level_high",     &DeviceStyle::level_high,     1, 100 },
     { L"level_low",      &DeviceStyle::level_low,      0, 99 },
-    { L"volt_high_mv",   &DeviceStyle::volt_high_mv,   700, 2000 },
-    { L"volt_low_mv",    &DeviceStyle::volt_low_mv,    700, 2000 },
     { L"ring_scale_x10", &DeviceStyle::ring_scale_x10, 8, 40 },
     { L"num_gap",        &DeviceStyle::num_gap,        0, 20 },
 };
@@ -68,7 +66,6 @@ const RefreshIntField kRefreshFields[] = {
     { L"g7_read_timeout_ms",   &RefreshConfig::g7_read_timeout_ms,    100, 60000 },
     { L"ds_pnp_ms",            &RefreshConfig::ds_pnp_ms,            1000, 600000 },
     { L"ds_read_ms",           &RefreshConfig::ds_read_ms,           1000, 86400000 },
-    { L"lg_poll_ms",           &RefreshConfig::lg_poll_ms,            500, 600000 },
 };
 
 int Clamp(int v, int lo, int hi)
@@ -209,6 +206,7 @@ void PluginConfig::Load()
     m_layout.sep_w = ReadIntValue(p, L"sep_w", m_layout.sep_w, 0, 60);
     m_layout.pad_lr = ReadIntValue(p, L"pad_lr", m_layout.pad_lr, 0, 20);
     m_layout.show_sep = ReadIntValue(p, L"show_sep", m_layout.show_sep ? 1 : 0, 0, 1) != 0;
+    m_layout.dblclick_open = ReadIntValue(p, L"dblclick_open", m_layout.dblclick_open ? 1 : 0, 0, 1) != 0;
 
     // 每台设备的外观：自己的段优先，缺项回落到 1.0.0 的 [Advanced] 全局值
     for (int dev = 0; dev < kDeviceCount; ++dev)
@@ -227,12 +225,6 @@ void PluginConfig::Load()
             if (ReadIntIn(p, sect.c_str(), L"show_pct_sign", v) ||
                 ReadIntIn(p, kSection, L"show_pct_sign", v))
                 s.show_pct_sign = v != 0;
-        }
-        {
-            // 只报电压的设备用：0 / 缺省 = 显示电压，1 = 显示百分比
-            int v = 0;
-            if (ReadIntIn(p, sect.c_str(), L"volt_percent", v))
-                s.volt_percent = v != 0;
         }
         for (const StyleColorField& f : kStyleColors)
         {
@@ -274,6 +266,7 @@ void PluginConfig::Save()
     WriteInt(p, kSection, L"sep_w", m_layout.sep_w);
     WriteInt(p, kSection, L"pad_lr", m_layout.pad_lr);
     WriteInt(p, kSection, L"show_sep", m_layout.show_sep ? 1 : 0);
+    WriteInt(p, kSection, L"dblclick_open", m_layout.dblclick_open ? 1 : 0);
 
     // 每台设备的外观写自己的段
     for (int dev = 0; dev < kDeviceCount; ++dev)
@@ -283,7 +276,6 @@ void PluginConfig::Save()
         for (const StyleIntField& f : kStyleInts)
             WriteInt(p, sect.c_str(), f.key, s.*f.member);
         WriteInt(p, sect.c_str(), L"show_pct_sign", s.show_pct_sign ? 1 : 0);
-        WriteInt(p, sect.c_str(), L"volt_percent", s.volt_percent ? 1 : 0);
         for (const StyleColorField& f : kStyleColors)
             WriteColor(p, sect.c_str(), f.key, s.*f.member);
         WritePrivateProfileStringW(sect.c_str(), L"no_read", s.no_read.c_str(), p.c_str());
@@ -371,13 +363,6 @@ void PluginConfig::SanitizeLocked()
         {
             s.level_high = 50;
             s.level_low = 20;
-        }
-        s.volt_high_mv = Clamp(s.volt_high_mv, 700, 2000);
-        s.volt_low_mv = Clamp(s.volt_low_mv, 700, 2000);
-        if (s.volt_low_mv >= s.volt_high_mv) // 同上，电压刻度
-        {
-            s.volt_high_mv = 1450;
-            s.volt_low_mv = 1250;
         }
         s.ring_scale_x10 = Clamp(s.ring_scale_x10, 8, 40);
         s.num_gap = Clamp(s.num_gap, 0, 20);
