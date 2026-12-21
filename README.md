@@ -1,6 +1,6 @@
 # 外设电量显示（PeripheralBattery）
 
-[TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor) 插件，在任务栏显示无线键盘、鼠标、手柄的剩余电量。
+基于[TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor) 的一个插件，在任务栏显示无线键盘、鼠标、手柄的剩余电量。
 
 ## 支持设备
 
