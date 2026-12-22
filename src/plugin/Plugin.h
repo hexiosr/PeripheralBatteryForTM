@@ -11,22 +11,35 @@
 #include "BatteryReader.h"
 #include "DeviceList.h"
 #include "PeripheralItem.h"
-#include "KeyboardReader.h"
-#include "MouseReader.h"
+#include "G87Reader.h"
+#include "A5UltraReader.h"
 #include "DualSenseReader.h"
 #include "G7Reader.h"
 #include "K5Reader.h"
+#include <memory>
 #include <string>
-#include <vector>
 
 // 读取器表在构造函数里按设备索引手工填满：数量变了必须回来补表，
 // 所以这里用断言把它变成编译错误，而不是运行到空指针才崩。
 static_assert(kDeviceCount == 5, "新增设备时同步 Plugin 的 m_readers 与 DeviceList.h 的 kDeviceMeta");
 
+// 一次刷新产生的完整显示状态。发布后不再修改，绘制/量宽度线程只拿 shared_ptr，
+// 避免每帧深拷贝 DeviceDisplay 里的字符串。
+struct DisplaySnapshot
+{
+    std::wstring value_text = L"DS5: --% | GAMESIR G7 Pro: --% | MCHOSE A5 Ultra: --% | MCHOSE G87: --% | MCHOSE K5 Ultra: --%";
+    std::wstring sample_text = L"DS5: 100%\u26A1 | GAMESIR G7 Pro: \u25AE\u25AE\u25AE\u25AE\u26A1 | MCHOSE A5 Ultra: 100%\u26A1 | MCHOSE G87: 100%\u26A1 | MCHOSE K5 Ultra: 100%\u26A1";
+    std::wstring tooltip;
+    DeviceDisplay display[kDeviceCount];
+    int display_count = 0;
+    bool placeholder = false;
+};
+
 class Plugin : public ITMPlugin
 {
 public:
     static Plugin& Instance();
+    ~Plugin();
 
     // ITMPlugin
     virtual IPluginItem* GetItem(int index) override;
@@ -37,18 +50,17 @@ public:
     virtual OptionReturn ShowOptionsDialog(void* hParent) override;
     virtual void* GetPluginIcon() override;
 
-    // 供显示项使用：一律"加锁取副本"。
+    // 供显示项使用：取一份不可变快照的共享引用（只在锁内复制 shared_ptr）。
     // TrafficMonitor 的绘制与 DataRequired 不在同一个线程上（实测绘制线程量宽度时
     // 数据线程正在重写这些 std::wstring，同一次赋值会先释放旧缓冲再分配新缓冲，
     // 中间态是「指针为空、容量还是旧的」，读方一旦撞上就 wcslen(nullptr) 崩溃）。
-    // 因此刷新侧整段加锁发布，读取侧加锁拷贝，绝不把内部指针交给宿主。
+    // 因此刷新侧整段构造新快照后原子发布，读取侧拿到快照后不再与刷新线程共享可变状态。
+    std::shared_ptr<const DisplaySnapshot> GetDisplaySnapshot() const;
     std::wstring ValueTextCopy() const;
     std::wstring SampleTextCopy() const;
     std::wstring TooltipCopy() const;
     // 全部设备取消勾选：任务栏保留占位项，否则条目消失就无法右键打开设置
     bool Placeholder() const;
-    // 自绘数据：拷贝到调用方缓冲（复用传入的 vector，避免每帧分配）
-    void CopyDisplay(std::vector<DeviceDisplay>& out) const;
 
     void SetOptionChanged(bool v) { m_option_changed = v; }
     void ApplyOptionsNow() { RefreshDisplay(); } // 选项确定后立即刷新显示
@@ -80,8 +92,8 @@ private:
     static Plugin m_instance;
 
     PeripheralItem m_item;
-    KeyboardReader m_key_reader;
-    MouseReader m_mouse_reader;
+    G87Reader m_g87_reader;
+    A5UltraReader m_a5_reader;
     DualSenseReader m_ds_reader;
     G7Reader m_g7_reader;
     K5Reader m_k5_reader;
@@ -95,17 +107,9 @@ private:
     int m_dlg_order[kDeviceCount];
     bool m_option_changed = false;
 
-    DeviceDisplay m_display[kDeviceCount]; // 自绘数据（仅勾选设备，按显示顺序）
-    int m_display_count = 0;
-    bool m_placeholder = false;
-
-    // UI 线程缓存（由 DataRequired 更新，PeripheralItem::GetItemValueText 读取）
-    std::wstring m_value_text = L"DS5: --% | GAMESIR G7 Pro: --% | MCHOSE A5 Ultra: --% | MCHOSE G87: --% | MCHOSE K5 Ultra: --%";
-    std::wstring m_sample_text = L"DS5: 100%\u26A1 | GAMESIR G7 Pro: \u25AE\u25AE\u25AE\u25AE\u26A1 | MCHOSE A5 Ultra: 100%\u26A1 | MCHOSE G87: 100%\u26A1 | MCHOSE K5 Ultra: 100%\u26A1";
-    std::wstring m_tooltip;
-
-    // 上面这组显示状态被数据线程写、绘制线程读，必须整体锁住。
+    // 显示状态（含文本、自绘数据）由数据线程整份发布、绘制线程取共享引用。
     // 这里用 SRWLOCK 而不是 std::mutex：不依赖 CRT 初始化顺序，静态对象里也安全。
+    std::shared_ptr<const DisplaySnapshot> m_disp_snapshot;
     mutable SRWLOCK m_disp_lock = SRWLOCK_INIT;
 };
 

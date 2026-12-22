@@ -30,8 +30,8 @@ void K5Reader::WorkerLoop()
 
     ULONGLONG last_query_ms = 0;
     ULONGLONG last_activity_ms = 0; // 最近一次检测到鼠标活动的时刻
-    POINT last_pos{};
-    GetCursorPos(&last_pos);
+    inputact::PollState activity;
+    GetCursorPos(&activity.mouse_pos);
 
     while (!m_stop)
     {
@@ -40,7 +40,7 @@ void K5Reader::WorkerLoop()
         ULONGLONG now = GetTickCount64();
 
         // ---- 鼠标活动采样（GetCursorPos / GetAsyncKeyState，零 HID 写入）----
-        bool active = inputact::MouseMovedOrClicked(last_pos);
+        bool active = inputact::PollMouse(activity, inputact::MouseSource::K5Ultra);
         bool wake = false;
         if (active)
         {

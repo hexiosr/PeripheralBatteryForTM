@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================
-// MouseDevice.h
+// A5UltraDevice.h
 // 迈从（MCHOSE）A5 Ultra 2.4G 鼠标电量读取
 // 协议逆向自官方 M HUB 网页驱动（www.mchose.com.cn assets/theme + purify）
 //
@@ -18,11 +18,11 @@
 #include <atomic>
 #include "BatteryCommon.h"
 
-class MouseDevice
+class A5UltraDevice
 {
 public:
-    MouseDevice();
-    ~MouseDevice();
+    A5UltraDevice();
+    ~A5UltraDevice();
 
     // 在系统中搜索 A5 Ultra 2.4G 电量通道（0xFF01）并打开。
     bool Open(const std::wstring& device_path = L"");
@@ -34,12 +34,14 @@ public:
     const std::wstring& DevicePath() const { return m_device_path; }
 
     // 读取设备信息（含电量）：SetFeature(11 06) + GetFeature(0x11)。
-    // 重试间的等待可被 cancel 打断（Reader Stop 时尽快返回，不拖住 join）。
+    // HID feature 读写本身也走可超时/可取消的 overlapped IO；cancel 置位后
+    // 整个查询会在超时上限内返回，Reader Stop 时不会无限拖住 join。
     bool QueryBattery(BatteryReading& out, const std::atomic<bool>& cancel);
 
 private:
     bool OpenPath(const std::wstring& path);
-    bool SetFeatureSafe(const BYTE* buf, int len);
+    bool SetFeature(const BYTE* buf, int len, const std::atomic<bool>& cancel);
+    bool GetFeature(BYTE* buf, int len, const std::atomic<bool>& cancel);
     static bool ParseFeatureResponse(const BYTE* resp, int len, BatteryReading& out);
 
 private:

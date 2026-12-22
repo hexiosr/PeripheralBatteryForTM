@@ -6,7 +6,7 @@
 // 适用设备：K5 Ultra 2.4G 接收器（VID_3837 & PID_1018）
 //   电量走 MI_02 的 UsagePage 0xFF01 配置通道（In/Out/Feature 各 64 字节）；
 //   同一接收器上还有一个 UsagePage 0xFF0B 的集合，与电量无关，靠 UsagePage 排除。
-//   与 A5 Ultra（MouseDevice，Feature 0x11 / 命令 0x06）是两代协议，互不通用。
+//   与 A5 Ultra（A5UltraDevice，Feature 0x11 / 命令 0x06）是两代协议，互不通用。
 //
 // 协议（实测确认，固件读回的内部 PID 为 0x4038）：
 //   ① WriteFile(64B) 请求帧：

@@ -2,7 +2,6 @@
 #include "Plugin.h"
 #include "BatteryDraw.h"
 #include <string>
-#include <vector>
 
 // ============================================================
 // 线程约定（2026-12 崩溃修复）
@@ -21,13 +20,6 @@ std::wstring& TlsValue()
 {
     static thread_local std::wstring s;
     return s;
-}
-
-// 每线程复用的显示副本：绘制频率高，避免每帧重新分配
-std::vector<DeviceDisplay>& TlsDisplay()
-{
-    static thread_local std::vector<DeviceDisplay> v;
-    return v;
 }
 
 } // namespace
@@ -83,37 +75,31 @@ int PeripheralItem::GetItemWidth() const
 int PeripheralItem::GetItemWidthEx(void* hDC) const
 {
     // 实际 hDC 下的精确宽度（主程序不缩放）
-    Plugin& p = Plugin::Instance();
+    const std::shared_ptr<const DisplaySnapshot> snap = Plugin::Instance().GetDisplaySnapshot();
     const LayoutConfig lay = PluginConfig::Instance().Layout();
-    if (p.Placeholder())
-    {
-        std::wstring& buf = TlsValue();
-        buf = p.ValueTextCopy();
-        return batdraw::PlaceholderWidth((HDC)hDC, buf.c_str(), lay);
-    }
-    std::vector<DeviceDisplay>& list = TlsDisplay();
-    p.CopyDisplay(list);
-    if (list.empty())
+    if (!snap)
         return 0;
-    return batdraw::LayoutWidth((HDC)hDC, list.data(), (int)list.size(), lay);
+    if (snap->placeholder)
+        return batdraw::PlaceholderWidth((HDC)hDC, snap->value_text.c_str(), lay);
+    if (snap->display_count <= 0)
+        return 0;
+    return batdraw::LayoutWidth((HDC)hDC, snap->display, snap->display_count, lay);
 }
 
 void PeripheralItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode)
 {
-    Plugin& p = Plugin::Instance();
+    const std::shared_ptr<const DisplaySnapshot> snap = Plugin::Instance().GetDisplaySnapshot();
     const LayoutConfig lay = PluginConfig::Instance().Layout();
-    if (p.Placeholder())
+    if (!snap)
+        return;
+    if (snap->placeholder)
     {
-        std::wstring& buf = TlsValue();
-        buf = p.ValueTextCopy();
-        batdraw::DrawPlaceholder((HDC)hDC, x, y, w, h, dark_mode, buf.c_str(), lay);
+        batdraw::DrawPlaceholder((HDC)hDC, x, y, w, h, dark_mode, snap->value_text.c_str(), lay);
         return;
     }
-    std::vector<DeviceDisplay>& list = TlsDisplay();
-    p.CopyDisplay(list);
-    if (list.empty())
+    if (snap->display_count <= 0)
         return;
-    batdraw::DrawSegments((HDC)hDC, x, y, h, dark_mode, list.data(), (int)list.size(), lay);
+    batdraw::DrawSegments((HDC)hDC, x, y, h, dark_mode, snap->display, snap->display_count, lay);
 }
 
 int PeripheralItem::OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag)

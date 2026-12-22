@@ -34,6 +34,10 @@ struct DispReadLock
 void Plugin::RefreshDisplay()
 {
     const TextConfig tc = PluginConfig::Instance().Text();
+    auto next = std::make_shared<DisplaySnapshot>();
+    next->value_text.clear();
+    next->sample_text.clear();
+    next->tooltip.clear();
 
     // 各设备快照与外观一次取齐（读取器内部加锁，UI 线程只拿副本）
     BatterySnapshot snaps[kDeviceCount];
@@ -47,11 +51,10 @@ void Plugin::RefreshDisplay()
     // 组合显示一块，按选项设置的勾选与顺序过滤设备：
     // 文本、悬停提示、自绘数据三份输出都在这一轮里按同一顺序生成，不会错位。
     // 每个条目勾选即显示（含手柄）：已连接显示电量，未连接显示 --（与键鼠一致）。
-    // 注意：这一轮只写函数内的局部变量，最后一次性在锁内发布，
+    // 注意：这一轮只写尚未发布的 next 快照，最后一次性在锁内换 shared_ptr；
     // 绘制线程任何时刻看到的都是"上一份完整状态"，不会读到写了一半的字符串。
     std::wstring val;
     std::wstring tip;
-    DeviceDisplay built[kDeviceCount];
     int count = 0;
     for (int i = 0; i < kDeviceCount; ++i)
     {
@@ -72,7 +75,7 @@ void Plugin::RefreshDisplay()
         tip += L'\n';
 
         // 自绘数据：未连接 / 暂无读数 → 空圆环 + --（手柄与键鼠一致）
-        DeviceDisplay& d = built[count++];
+        DeviceDisplay& d = next->display[count++];
         d = DeviceDisplay{};
         d.name = tc.name[dev];
         d.style = styles[dev];
@@ -106,48 +109,48 @@ void Plugin::RefreshDisplay()
         tip = kPlaceholderTip;
     }
 
-    // ---- 发布：整段在锁内替换，读侧不会看到中间态 ----
+    next->value_text = std::move(val);
+    next->sample_text = std::move(sample);
+    next->tooltip = std::move(tip);
+    next->display_count = count;
+    next->placeholder = placeholder;
+
+    // ---- 发布：整份换掉 shared_ptr，读侧持有的旧快照会一直有效到它释放 ----
     {
         DispLock guard(m_disp_lock);
-        for (int i = 0; i < count; ++i)
-            m_display[i] = std::move(built[i]);
-        m_display_count = count;
-        m_placeholder = placeholder;
-        m_value_text = std::move(val);
-        m_sample_text = std::move(sample);
-        m_tooltip = std::move(tip);
+        m_disp_snapshot = std::move(next);
     }
 }
 
-// 供显示项读取的加锁副本（见 Plugin.h 的说明：绘制与刷新不在同一线程）
+// 供显示项读取的不可变快照（只在锁内复制 shared_ptr，不复制设备数据）
+std::shared_ptr<const DisplaySnapshot> Plugin::GetDisplaySnapshot() const
+{
+    DispReadLock guard(m_disp_lock);
+    return m_disp_snapshot;
+}
+
 std::wstring Plugin::ValueTextCopy() const
 {
     DispReadLock guard(m_disp_lock);
-    return m_value_text;
+    return m_disp_snapshot ? m_disp_snapshot->value_text : std::wstring();
 }
 
 std::wstring Plugin::SampleTextCopy() const
 {
     DispReadLock guard(m_disp_lock);
-    return m_sample_text;
+    return m_disp_snapshot ? m_disp_snapshot->sample_text : std::wstring();
 }
 
 std::wstring Plugin::TooltipCopy() const
 {
     DispReadLock guard(m_disp_lock);
-    return m_tooltip;
+    return m_disp_snapshot ? m_disp_snapshot->tooltip : std::wstring();
 }
 
 bool Plugin::Placeholder() const
 {
     DispReadLock guard(m_disp_lock);
-    return m_placeholder;
-}
-
-void Plugin::CopyDisplay(std::vector<DeviceDisplay>& out) const
-{
-    DispReadLock guard(m_disp_lock);
-    out.assign(m_display, m_display + m_display_count);
+    return m_disp_snapshot && m_disp_snapshot->placeholder;
 }
 
 

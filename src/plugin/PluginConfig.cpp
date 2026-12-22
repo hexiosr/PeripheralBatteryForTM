@@ -253,26 +253,39 @@ void PluginConfig::Load()
 
 void PluginConfig::Save()
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_path.empty())
-        return;
+    // 先在锁内拍一份快照，把几十次 INI 读写放到锁外做：
+    // 读取线程每 80ms 会调 Refresh()，不该陪 UI 线程等磁盘 I/O。
+    std::wstring p;
+    RefreshConfig refresh;
+    LayoutConfig layout;
+    DeviceStyle styles[kDeviceCount];
+    TextConfig text;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_path.empty())
+            return;
+        SanitizeLocked();
+        p = m_path;
+        refresh = m_refresh;
+        layout = m_layout;
+        for (int i = 0; i < kDeviceCount; ++i)
+            styles[i] = m_style[i];
+        text = m_text;
+    }
 
-    SanitizeLocked();
-
-    const std::wstring& p = m_path;
     for (const RefreshIntField& f : kRefreshFields)
-        WriteInt(p, kSection, f.key, m_refresh.*f.member);
+        WriteInt(p, kSection, f.key, refresh.*f.member);
 
-    WriteInt(p, kSection, L"sep_w", m_layout.sep_w);
-    WriteInt(p, kSection, L"pad_lr", m_layout.pad_lr);
-    WriteInt(p, kSection, L"show_sep", m_layout.show_sep ? 1 : 0);
-    WriteInt(p, kSection, L"dblclick_open", m_layout.dblclick_open ? 1 : 0);
+    WriteInt(p, kSection, L"sep_w", layout.sep_w);
+    WriteInt(p, kSection, L"pad_lr", layout.pad_lr);
+    WriteInt(p, kSection, L"show_sep", layout.show_sep ? 1 : 0);
+    WriteInt(p, kSection, L"dblclick_open", layout.dblclick_open ? 1 : 0);
 
     // 每台设备的外观写自己的段
     for (int dev = 0; dev < kDeviceCount; ++dev)
     {
         const std::wstring sect = StyleSection(dev);
-        const DeviceStyle& s = m_style[dev];
+        const DeviceStyle& s = styles[dev];
         for (const StyleIntField& f : kStyleInts)
             WriteInt(p, sect.c_str(), f.key, s.*f.member);
         WriteInt(p, sect.c_str(), L"show_pct_sign", s.show_pct_sign ? 1 : 0);
@@ -293,7 +306,7 @@ void PluginConfig::Save()
     {
         wchar_t key[16];
         swprintf(key, 16, L"name%d", i);
-        WritePrivateProfileStringW(kSection, key, m_text.name[i].c_str(), p.c_str());
+        WritePrivateProfileStringW(kSection, key, text.name[i].c_str(), p.c_str());
     }
 }
 

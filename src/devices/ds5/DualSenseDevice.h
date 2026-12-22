@@ -28,6 +28,8 @@ public:
     // 检查 DualSense HID 设备当前是否在系统中（本地设备枚举，零 BT/USB 请求）。
     // 手柄蓝牙断开时 DS5Dongle 会隐藏/重枚举 USB 设备（PnP 事件），设备即消失。
     static bool IsPresent();
+    // 已知设备路径时优先直接探测该路径，避免每 2 秒全量枚举一次 HID 接口。
+    static bool IsPresentAtPath(const std::wstring& path);
 
     void Close();
 

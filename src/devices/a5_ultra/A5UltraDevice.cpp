@@ -1,7 +1,10 @@
-#include "MouseDevice.h"
+#include "A5UltraDevice.h"
 #include "HidUtil.h"
+#include "OverlappedIo.h"
 #include <hidsdi.h>
 #include <hidpi.h>
+#include <winioctl.h>
+#include <hidclass.h>
 
 // ---- A5 Ultra 2.4G 电量通道特征 ----
 static constexpr WORD   VENDOR_VID      = 0x3837; // 14391
@@ -10,14 +13,14 @@ static constexpr USHORT CHANNEL_USAGE_PAGE = 0xFF01;
 static constexpr BYTE   FEATURE_RID     = 0x11;   // feature report ID
 static constexpr BYTE   CMD_DEVICE_INFO = 0x06;   // "11 06" 设备信息（含电量）
 
-MouseDevice::MouseDevice() = default;
+A5UltraDevice::A5UltraDevice() = default;
 
-MouseDevice::~MouseDevice()
+A5UltraDevice::~A5UltraDevice()
 {
     Close();
 }
 
-bool MouseDevice::Open(const std::wstring& device_path)
+bool A5UltraDevice::Open(const std::wstring& device_path)
 {
     Close();
     if (!device_path.empty())
@@ -27,12 +30,12 @@ bool MouseDevice::Open(const std::wstring& device_path)
     return hidutil::VisitInterfaces([this](const wchar_t* path) { return OpenPath(path); });
 }
 
-bool MouseDevice::OpenPath(const std::wstring& path)
+bool A5UltraDevice::OpenPath(const std::wstring& path)
 {
     HANDLE h = CreateFileW(path.c_str(),
                            GENERIC_READ | GENERIC_WRITE,
                            FILE_SHARE_READ | FILE_SHARE_WRITE,
-                           nullptr, OPEN_EXISTING, 0, nullptr);
+                           nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     if (h == INVALID_HANDLE_VALUE)
         return false;
 
@@ -67,7 +70,7 @@ bool MouseDevice::OpenPath(const std::wstring& path)
     return true;
 }
 
-void MouseDevice::Close()
+void A5UltraDevice::Close()
 {
     if (m_hDevice)
     {
@@ -78,15 +81,27 @@ void MouseDevice::Close()
     // （接收器未重插时直接按路径重开，免全量枚举）
 }
 
-// SetFeature 在设备休眠时可能挂起，实测本设备正常立即返回（debug-probe5 OK err=0）
-bool MouseDevice::SetFeatureSafe(const BYTE* buf, int len)
+// HidD_SetFeature / HidD_GetFeature 是同步调用，设备休眠时可能一直不返回，
+// Stop() 无法打断。这里改走 overlapped DeviceIoControl，超时与取消由公共封装处理。
+bool A5UltraDevice::SetFeature(const BYTE* buf, int len, const std::atomic<bool>& cancel)
 {
-    if (!m_hDevice || !buf || len <= 0 || len > 65)
+    if (!m_hDevice || !buf || len <= 0)
         return false;
-    return HidD_SetFeature(m_hDevice, const_cast<BYTE*>(buf), (ULONG)len) != FALSE;
+    DWORD transferred = 0;
+    return overlapped::Ioctl(m_hDevice, IOCTL_HID_SET_FEATURE, buf, (DWORD)len,
+                             nullptr, 0, 500, &cancel, &transferred) == overlapped::Result::Completed;
 }
 
-bool MouseDevice::ParseFeatureResponse(const BYTE* resp, int len, BatteryReading& out)
+bool A5UltraDevice::GetFeature(BYTE* buf, int len, const std::atomic<bool>& cancel)
+{
+    if (!m_hDevice || !buf || len <= 0)
+        return false;
+    DWORD transferred = 0;
+    return overlapped::Ioctl(m_hDevice, IOCTL_HID_GET_FEATURE, nullptr, 0,
+                             buf, (DWORD)len, 500, &cancel, &transferred) == overlapped::Result::Completed;
+}
+
+bool A5UltraDevice::ParseFeatureResponse(const BYTE* resp, int len, BatteryReading& out)
 {
     // resp[0] = Report ID(0x11)，resp[1] = 命令原码(0x06)或反码(0xF9)
     if (!resp || len < 13 || resp[0] != FEATURE_RID)
@@ -108,7 +123,7 @@ bool MouseDevice::ParseFeatureResponse(const BYTE* resp, int len, BatteryReading
     return true;
 }
 
-bool MouseDevice::QueryBattery(BatteryReading& out, const std::atomic<bool>& cancel)
+bool A5UltraDevice::QueryBattery(BatteryReading& out, const std::atomic<bool>& cancel)
 {
     if (!m_hDevice)
         return false;
@@ -124,7 +139,7 @@ bool MouseDevice::QueryBattery(BatteryReading& out, const std::atomic<bool>& can
     //    等待总时长与原实现一致，但按 50ms 分片可被 cancel 打断
     for (int attempt = 0; attempt < 3; ++attempt)
     {
-        if (!SetFeatureSafe(cmd, 21))
+        if (!SetFeature(cmd, 21, cancel))
             return false;
         SleepInterruptible(cancel, 200);
         if (cancel.load())
@@ -132,10 +147,14 @@ bool MouseDevice::QueryBattery(BatteryReading& out, const std::atomic<bool>& can
 
         BYTE resp[66] = {0};
         resp[0] = FEATURE_RID;
-        if (HidD_GetFeature(m_hDevice, resp, sizeof(resp)))
+        if (GetFeature(resp, (int)sizeof(resp), cancel))
         {
             if (ParseFeatureResponse(resp, (int)sizeof(resp), out))
                 return true;
+        }
+        else if (cancel.load())
+        {
+            return false;
         }
         if (attempt < 2)
         {

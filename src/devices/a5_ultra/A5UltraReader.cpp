@@ -1,4 +1,4 @@
-#include "MouseReader.h"
+#include "A5UltraReader.h"
 #include "PluginConfig.h"
 #include "InputActivity.h"
 #include <windows.h>
@@ -6,7 +6,7 @@
 // 采集：打开句柄 → QueryBattery（SetFeature 11 06 + GetFeature 读响应）→ 关闭。
 // 查询后释放句柄（即查即关，不长期持有，避免与官方驱动/网页驱动争用集合）；
 // cancel 贯穿到查询内部，Stop() 的退出不被查询等待拖住。
-static bool CollectBattery(MouseDevice& device, const std::atomic<bool>& cancel,
+static bool CollectBattery(A5UltraDevice& device, const std::atomic<bool>& cancel,
                            BatteryReading& out)
 {
     if (!device.IsOpen())
@@ -24,14 +24,14 @@ static bool CollectBattery(MouseDevice& device, const std::atomic<bool>& cancel,
     return got;
 }
 
-void MouseReader::WorkerLoop()
+void A5UltraReader::WorkerLoop()
 {
-    MouseDevice device;
+    A5UltraDevice device;
 
     ULONGLONG last_query_ms = 0;
     ULONGLONG last_activity_ms = 0; // 最近一次检测到鼠标活动的时刻
-    POINT last_pos{};
-    GetCursorPos(&last_pos);
+    inputact::PollState activity;
+    GetCursorPos(&activity.mouse_pos);
 
     while (!m_stop)
     {
@@ -40,7 +40,7 @@ void MouseReader::WorkerLoop()
         ULONGLONG now = GetTickCount64();
 
         // ---- 鼠标活动采样（GetCursorPos / GetAsyncKeyState，零 HID 写入）----
-        bool active = inputact::MouseMovedOrClicked(last_pos);
+        bool active = inputact::PollMouse(activity, inputact::MouseSource::A5Ultra);
         bool wake = false;
         if (active)
         {

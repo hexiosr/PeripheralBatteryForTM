@@ -67,6 +67,19 @@ static bool PathLooksLikeDualSense(const std::wstring& path)
 
 // 枚举 HID 接口，返回第一台通过粗筛且属性校验的 DualSense 路径。
 // 只会对候选路径 CreateFile，取到路径后立刻关句柄，不持有。
+static bool IsDualSenseAtPath(const wchar_t* path)
+{
+    HANDLE h = CreateFileW(path,
+                           GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    const bool ok = MatchesDualSense(h);
+    CloseHandle(h);
+    return ok;
+}
+
 static bool FindDualSensePath(std::wstring& out)
 {
     return hidutil::VisitInterfaces([&out](const wchar_t* path) {
@@ -74,15 +87,7 @@ static bool FindDualSensePath(std::wstring& out)
         if (!PathLooksLikeDualSense(candidate))
             return false; // 粗筛掉的集合完全不打开句柄
 
-        HANDLE h = CreateFileW(path,
-                               GENERIC_READ | GENERIC_WRITE,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE,
-                               nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h == INVALID_HANDLE_VALUE)
-            return false;
-        const bool ok = MatchesDualSense(h);
-        CloseHandle(h);
-        if (!ok)
+        if (!IsDualSenseAtPath(path))
             return false;
         out = candidate;
         return true;
@@ -114,6 +119,11 @@ bool DualSenseDevice::IsPresent()
     // 每 2 秒一次的在位检查走同一条链路：路径粗筛后通常一个句柄都不打开。
     std::wstring path;
     return FindDualSensePath(path);
+}
+
+bool DualSenseDevice::IsPresentAtPath(const std::wstring& path)
+{
+    return !path.empty() && IsDualSenseAtPath(path.c_str());
 }
 
 bool DualSenseDevice::OpenPath(const std::wstring& path)

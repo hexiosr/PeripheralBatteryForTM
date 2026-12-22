@@ -1,14 +1,15 @@
-#include "KeyboardReader.h"
+#include "G87Reader.h"
 #include "PluginConfig.h"
 #include "InputActivity.h"
 #include <windows.h>
 
-void KeyboardReader::WorkerLoop()
+void G87Reader::WorkerLoop()
 {
-    KeyboardDevice device;
+    G87Device device;
 
     ULONGLONG last_query_ms = 0;
     ULONGLONG last_key_activity_ms = 0; // 最近一次检测到按键的时刻
+    inputact::PollState activity;
 
     while (!m_stop)
     {
@@ -19,7 +20,7 @@ void KeyboardReader::WorkerLoop()
         // ---- 按键状态采样（GetAsyncKeyState，纯 Windows API，零 HID 写入）----
         // 打字时每次按键间隔很短（< 60s），不会被误判为唤醒；
         // 只有闲置满 60 秒后的【首次】按键（键盘休眠后唤醒）才触发查询
-        bool key_down = inputact::AnyKeyDown();
+        bool key_down = inputact::PollKeyboard(activity);
         bool wake = false;
         if (key_down)
         {
@@ -76,16 +77,16 @@ void KeyboardReader::WorkerLoop()
             ULONGLONG deadline = GetTickCount64() + 600;
             while (!m_stop && GetTickCount64() < deadline)
             {
-                BYTE frame[256]{}; // 与 KeyboardDevice::OpenPath 的输入报告长度上限（256B）匹配
+                BYTE frame[256]{}; // 与 G87Device::OpenPath 的输入报告长度上限（256B）匹配
                 if (!device.ReadInput(frame, 100))
                     continue;
-                BatteryReading r = KeyboardDevice::ParseQueryResponse(frame, sizeof(frame));
+                BatteryReading r = G87Device::ParseQueryResponse(frame, sizeof(frame));
                 if (r.valid)
                 {
                     UpdateSnapshot(r, true, GetTickCount64());
                     break;
                 }
-                if (KeyboardDevice::ParsePushFrame(frame, sizeof(frame), r))
+                if (G87Device::ParsePushFrame(frame, sizeof(frame), r))
                 {
                     UpdateSnapshot(r, true, GetTickCount64());
                     break;

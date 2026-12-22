@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================
-// KeyboardDevice.h
+// G87Device.h
 // 迈从（MCHOSE）G87 2.4G 键盘电量读取
 // 协议移植自 VigilWatt docs/hardware/protocols.md §1（VID_41E4 老款接收器）
 //
@@ -19,11 +19,11 @@
 #include <string>
 #include "BatteryCommon.h"
 
-class KeyboardDevice
+class G87Device
 {
 public:
-    KeyboardDevice() = default;
-    ~KeyboardDevice();
+    G87Device() = default;
+    ~G87Device();
 
     // 在系统中搜索迈从键盘电量通道 HID 设备；找到后打开并读取接口信息。
     bool Open(const std::wstring& device_path = L"");

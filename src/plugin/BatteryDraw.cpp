@@ -49,17 +49,18 @@ COLORREF TextColor(bool dark)
 
 // 带缓存的字体：绘制与量宽度每帧都要同一批字体，而 CreateFontW 在 GDI 里并不便宜
 // （实测每帧几十次创建/删除占了绘制开销的大头，而且每次都占一个 GDI 句柄）。
-// 键 = HDC 当前字体句柄 + 像素高 + 字重，同一句柄必然同一字体族，
-// 因此命中时连 GetTextFaceW 都不用调。
+// 键 = 当前 HDC 的字体族名 + 像素高 + 字重。不能用 HFONT 句柄值做键：
+// 宿主删除并重建字体后句柄值可能被复用成另一个字体族，会命中错误的缓存。
 // 缓存里的 HFONT 归缓存所有，调用方【不要】DeleteObject；键的数量受
 // 「字体族 × 字号 × 字重」限制，实际只有个位数，进程退出时随进程释放。
 HFONT CachedFont(HDC hdc, int pixel_h, int weight)
 {
-    const HFONT cur = (HFONT)GetCurrentObject(hdc, OBJ_FONT);
+    wchar_t face[64] = {};
+    GetTextFaceW(hdc, 64, face);
 
     struct Entry
     {
-        HFONT src;   // 创建时 HDC 用的字体句柄（代表字体族）
+        std::wstring face;
         int px;
         int weight;
         HFONT font;  // 缓存出来的同类字体
@@ -69,15 +70,15 @@ HFONT CachedFont(HDC hdc, int pixel_h, int weight)
 
     std::lock_guard<std::mutex> lock(mutex);
     for (const Entry& e : cache)
-        if (e.src == cur && e.px == pixel_h && e.weight == weight)
+        if (e.px == pixel_h && e.weight == weight && e.face == face)
             return e.font;
 
-    wchar_t face[64] = {};
-    GetTextFaceW(hdc, 64, face);
     HFONT font = CreateFontW(-pixel_h, 0, 0, 0, weight, 0, 0, 0,
                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                              CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
-    cache.push_back(Entry{ cur, pixel_h, weight, font });
+    if (!font)
+        return (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    cache.push_back(Entry{ std::wstring(face), pixel_h, weight, font });
     return font;
 }
 
@@ -145,23 +146,29 @@ struct NumMetrics
     int w_nopct = 0;   // "100" 宽度：关闭环外百分号时按它定宽
 };
 
-NumMetrics NumSize(HDC hdc, const RingMetrics& rm)
+// max_h > 0 时限制数字字高（双行任务栏里圆环会被 FitRing 缩小，数字也必须能放进行高）
+NumMetrics NumSize(HDC hdc, const RingMetrics& rm, int max_h = 0)
 {
-    // 结果只取决于「当前字体 + 内孔直径」，而一次绘制里每台设备都会问一遍，
-    // 所以按 (字体句柄, inner) 在本线程缓存：命中时只剩两次比较。
-    const HFONT cur = (HFONT)GetCurrentObject(hdc, OBJ_FONT);
+    // 结果只取决于「当前字体族 + 内孔直径 + 高度上限」，而一次绘制里每台设备都会问一遍。
+    // 按这三个键在本线程缓存；各设备缩放不同（inner 不同）时也能分别命中。
+    wchar_t face[64] = {};
+    GetTextFaceW(hdc, 64, face);
     struct Cache
     {
-        HFONT src = nullptr;
+        std::wstring face;
         int inner = -1;
+        int max_h = 0;
         NumMetrics n;
     };
-    static thread_local Cache cache;
-    if (cur && cache.src == cur && cache.inner == rm.inner && cache.n.num_h > 0)
-        return cache.n;
+    static thread_local std::vector<Cache> cache;
+    for (const Cache& c : cache)
+        if (c.inner == rm.inner && c.max_h == max_h && c.face == face)
+            return c.n;
 
     NumMetrics n;
     int nh = rm.inner * 3 / 5;
+    if (max_h >= 8 && nh > max_h)
+        nh = max_h;
     if (nh < 8) nh = 8;
     const int limit = rm.inner * 92 / 100;
     for (;;)
@@ -180,9 +187,9 @@ NumMetrics NumSize(HDC hdc, const RingMetrics& rm)
         }
         --nh;
     }
-    cache.src = cur;
-    cache.inner = rm.inner;
-    cache.n = n;
+    if (cache.size() >= 32)
+        cache.erase(cache.begin());
+    cache.push_back(Cache{ std::wstring(face), rm.inner, max_h, n });
     return n;
 }
 
@@ -238,13 +245,18 @@ SegMetrics MeasureSeg(HDC hdc, const DeviceDisplay& d, int avail_h = 0)
     s.name_w = TextW(hdc, d.name.c_str());
     s.colon_w = TextW(hdc, L"：");
     s.ring = RingSize(hdc, c);
-    s.num = NumSize(hdc, s.ring);
     TEXTMETRIC tm{};
     GetTextMetrics(hdc, &tm);
     // 双行排列：条目只有约字高那么高，比圆环小一大截，环内装不下数字
+    int num_max_h = 0;
     if (avail_h > 0 && avail_h <= tm.tmHeight)
     {
         s.compact = true;
+        num_max_h = avail_h - 2; // 数字按原始圆环算字号，但字高不能超过任务栏行高
+    }
+    s.num = NumSize(hdc, s.ring, num_max_h);
+    if (s.compact)
+    {
         s.ring = FitRing(s.ring, avail_h);
         if (d.percent >= 0)
             s.value_w = s.ring.dia + c.num_gap + (c.show_pct_sign ? s.num.w : s.num.w_nopct);

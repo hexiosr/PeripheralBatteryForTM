@@ -30,4 +30,10 @@ Result Read(HANDLE h, void* buffer, DWORD length, DWORD timeout_ms,
 Result Write(HANDLE h, const void* buffer, DWORD length, DWORD timeout_ms,
              const std::atomic<bool>* cancel, DWORD* transferred, DWORD slice_ms = 50);
 
+// 发起异步 DeviceIoControl（例如 IOCTL_HID_GET_FEATURE / SET_FEATURE）并等待至多 timeout_ms。
+// 输入/输出缓冲按 IOCTL 的约定传入；transferred 可为空。
+Result Ioctl(HANDLE h, DWORD ioctl, const void* input, DWORD input_length,
+             void* output, DWORD output_length, DWORD timeout_ms,
+             const std::atomic<bool>* cancel, DWORD* transferred, DWORD slice_ms = 50);
+
 } // namespace overlapped

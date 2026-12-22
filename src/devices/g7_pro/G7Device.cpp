@@ -27,16 +27,19 @@ void G7Device::Close()
     }
 }
 
-bool G7Device::ReadMessage(BYTE* buf, int& len, DWORD timeout_ms)
+overlapped::Result G7Device::ReadMessage(BYTE* buf, int& len, DWORD timeout_ms,
+                                         const std::atomic<bool>* cancel)
 {
     if (!IsOpen())
-        return false;
+        return overlapped::Result::Failed;
 
     DWORD rd = 0;
     const overlapped::Result result =
-        overlapped::Read(m_handle, buf, 512, timeout_ms, nullptr, &rd);
-    if (result != overlapped::Result::Completed || rd == 0)
-        return false;
+        overlapped::Read(m_handle, buf, 512, timeout_ms, cancel, &rd);
+    if (result != overlapped::Result::Completed)
+        return result;
+    if (rd == 0)
+        return overlapped::Result::Failed;
     len = (int)rd;
-    return true;
+    return overlapped::Result::Completed;
 }

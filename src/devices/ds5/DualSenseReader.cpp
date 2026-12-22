@@ -20,7 +20,14 @@ void DualSenseReader::WorkerLoop()
         {
             last_pnp_ms = now;
 
-            if (!DualSenseDevice::IsPresent())
+            // 稳定在位时直接探测上次的路径，避免每 2 秒全量枚举 HID 接口；
+            // 路径失效（重插/换接口）才退回完整枚举。
+            bool present = !device.DevicePath().empty() &&
+                           DualSenseDevice::IsPresentAtPath(device.DevicePath());
+            if (!present)
+                present = DualSenseDevice::IsPresent();
+
+            if (!present)
             {
                 // 设备不在系统（手柄蓝牙断开 → DS5Dongle 隐藏 USB 设备）→ 显示 --
                 MarkOffline();

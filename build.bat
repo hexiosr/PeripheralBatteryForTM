@@ -91,10 +91,10 @@ cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MD /Gy /Gw /W3 ^
     "%ROOT%src\common\HidUtil.cpp" ^
     "%ROOT%src\common\InputActivity.cpp" ^
     "%ROOT%src\common\OverlappedIo.cpp" ^
-    "%ROOT%src\devices\g87\KeyboardDevice.cpp" ^
-    "%ROOT%src\devices\g87\KeyboardReader.cpp" ^
-    "%ROOT%src\devices\a5_ultra\MouseDevice.cpp" ^
-    "%ROOT%src\devices\a5_ultra\MouseReader.cpp" ^
+    "%ROOT%src\devices\g87\G87Device.cpp" ^
+    "%ROOT%src\devices\g87\G87Reader.cpp" ^
+    "%ROOT%src\devices\a5_ultra\A5UltraDevice.cpp" ^
+    "%ROOT%src\devices\a5_ultra\A5UltraReader.cpp" ^
     "%ROOT%src\devices\ds5\DualSenseDevice.cpp" ^
     "%ROOT%src\devices\ds5\DualSenseReader.cpp" ^
     "%ROOT%src\devices\g7_pro\G7Device.cpp" ^
@@ -117,8 +117,8 @@ rc /nologo /I "%ROOT%src\plugin" /I "%ROOT%src\common" /fo "%ROOT%out\Plugin.res
 if errorlevel 1 exit /b 1
 
 link /nologo /DLL /OUT:PeripheralBattery.dll /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /INCREMENTAL:NO ^
-    KeyboardDevice.obj KeyboardReader.obj ^
-    MouseDevice.obj MouseReader.obj ^
+    G87Device.obj G87Reader.obj ^
+    A5UltraDevice.obj A5UltraReader.obj ^
     DualSenseDevice.obj DualSenseReader.obj ^
     G7Device.obj G7Reader.obj ^
     K5Device.obj K5Reader.obj ^

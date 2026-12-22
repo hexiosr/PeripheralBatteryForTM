@@ -1,4 +1,4 @@
-#include "KeyboardDevice.h"
+#include "G87Device.h"
 #include "HidUtil.h"
 #include "OverlappedIo.h"
 #include <hidsdi.h>
@@ -16,12 +16,12 @@ static constexpr WORD VENDOR_VID = 0x41E4;       // 迈从 VID
 static constexpr USHORT CHANNEL_USAGE_PAGE = 0xFF02;
 static constexpr USHORT CHANNEL_MIN_LEN = 20;
 
-KeyboardDevice::~KeyboardDevice()
+G87Device::~G87Device()
 {
     Close();
 }
 
-bool KeyboardDevice::Open(const std::wstring& device_path)
+bool G87Device::Open(const std::wstring& device_path)
 {
     Close();
 
@@ -32,7 +32,7 @@ bool KeyboardDevice::Open(const std::wstring& device_path)
     return hidutil::VisitInterfaces([this](const wchar_t* path) { return OpenPath(path); });
 }
 
-bool KeyboardDevice::OpenPath(const std::wstring& path)
+bool G87Device::OpenPath(const std::wstring& path)
 {
     HANDLE h = CreateFileW(path.c_str(),
                            GENERIC_READ | GENERIC_WRITE,
@@ -79,7 +79,7 @@ bool KeyboardDevice::OpenPath(const std::wstring& path)
     return true;
 }
 
-void KeyboardDevice::Close()
+void G87Device::Close()
 {
     if (m_hDevice)
     {
@@ -92,7 +92,7 @@ void KeyboardDevice::Close()
     m_output_length = 0;
 }
 
-void KeyboardDevice::BuildOutputReport(BYTE* out20, BYTE cmd, BYTE param)
+void G87Device::BuildOutputReport(BYTE* out20, BYTE cmd, BYTE param)
 {
     std::memset(out20, 0, REPORT_LEN);
     out20[0] = REPORT_ID;
@@ -105,7 +105,7 @@ void KeyboardDevice::BuildOutputReport(BYTE* out20, BYTE cmd, BYTE param)
     out20[REPORT_LEN - 1] = sum;
 }
 
-bool KeyboardDevice::WriteReport(const BYTE* buf, int len, DWORD timeout_ms)
+bool G87Device::WriteReport(const BYTE* buf, int len, DWORD timeout_ms)
 {
     if (!m_hDevice || len <= 0)
         return false;
@@ -116,7 +116,7 @@ bool KeyboardDevice::WriteReport(const BYTE* buf, int len, DWORD timeout_ms)
     return result == overlapped::Result::Completed && written == static_cast<DWORD>(len);
 }
 
-bool KeyboardDevice::SendCommand(BYTE cmd, BYTE param)
+bool G87Device::SendCommand(BYTE cmd, BYTE param)
 {
     BYTE frame[REPORT_LEN];
     BuildOutputReport(frame, cmd, param);
@@ -126,17 +126,17 @@ bool KeyboardDevice::SendCommand(BYTE cmd, BYTE param)
     return WriteReport(frame, len, 500);
 }
 
-bool KeyboardDevice::SendSessionOpen()
+bool G87Device::SendSessionOpen()
 {
     return SendCommand(CMD_SESSION_OPEN, 0x01);
 }
 
-bool KeyboardDevice::SendBatteryQuery()
+bool G87Device::SendBatteryQuery()
 {
     return SendCommand(CMD_BATTERY_QUERY, 0x01);
 }
 
-bool KeyboardDevice::ReadInput(BYTE* buf, DWORD timeout_ms)
+bool G87Device::ReadInput(BYTE* buf, DWORD timeout_ms)
 {
     if (!m_hDevice || !buf || m_input_length == 0)
         return false;
@@ -147,7 +147,7 @@ bool KeyboardDevice::ReadInput(BYTE* buf, DWORD timeout_ms)
     return result == overlapped::Result::Completed && bytes_read > 0;
 }
 
-bool KeyboardDevice::CheckSum(const BYTE* frame, int len)
+bool G87Device::CheckSum(const BYTE* frame, int len)
 {
     if (!frame || len < REPORT_LEN)
         return false;
@@ -157,7 +157,7 @@ bool KeyboardDevice::CheckSum(const BYTE* frame, int len)
     return sum == frame[REPORT_LEN - 1];
 }
 
-BatteryReading KeyboardDevice::ParseQueryResponse(const BYTE* frame, int len)
+BatteryReading G87Device::ParseQueryResponse(const BYTE* frame, int len)
 {
     BatteryReading r;
     // 帧：[0]=0x13 [1]=0x4A [2]=0x01 [3]=0x00 [4]=0x02 [5]=电量 [6]=充电标志
@@ -175,7 +175,7 @@ BatteryReading KeyboardDevice::ParseQueryResponse(const BYTE* frame, int len)
     return r;
 }
 
-bool KeyboardDevice::ParsePushFrame(const BYTE* frame, int len, BatteryReading& out)
+bool G87Device::ParsePushFrame(const BYTE* frame, int len, BatteryReading& out)
 {
     // 推送：[0]=0x13 [1]=0x0A ... [5]=类型 [6]/[7]=数据
     if (!frame || len < REPORT_LEN || !CheckSum(frame, len))

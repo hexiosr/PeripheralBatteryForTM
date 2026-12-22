@@ -44,16 +44,30 @@ void G7Reader::WorkerLoop()
 
         BYTE buf[512];
         int len = 0;
-        ULONGLONG now = GetTickCount64();
 
-        if (!device.ReadMessage(buf, len, (DWORD)cfg.g7_read_timeout_ms))
+        const overlapped::Result read_result =
+            device.ReadMessage(buf, len, (DWORD)cfg.g7_read_timeout_ms, &m_stop);
+        if (read_result == overlapped::Result::Cancelled)
+            break;
+        if (read_result != overlapped::Result::Completed)
         {
-            // 超时无消息
-            if (last_msg_ms != 0 && now - last_msg_ms >= (ULONGLONG)cfg.g7_reset_ms)
-                memset(dev_id, 0, sizeof(dev_id)); // 接收器可能被换插，重新学习设备 ID
-            // 兜底：长时间无消息 → 视为手柄断开，显示 --（防止漏掉断开标志消息）
-            if (last_msg_ms != 0 && now - last_msg_ms >= (ULONGLONG)cfg.g7_offline_ms)
-                MarkOffline();
+            if (read_result == overlapped::Result::Failed)
+            {
+                // 句柄失效/驱动重置等错误：关闭句柄后退避重连，避免无等待忙等。
+                device.Close();
+                if (!m_stop)
+                    SleepInterruptible(m_stop, (DWORD)cfg.g7_reconnect_ms);
+            }
+            // 超时（或读取失败）时保持原有的断开判定；失败路径也已关闭句柄。
+            if (last_msg_ms != 0)
+            {
+                const ULONGLONG after = GetTickCount64();
+                if (after - last_msg_ms >= (ULONGLONG)cfg.g7_reset_ms)
+                    memset(dev_id, 0, sizeof(dev_id)); // 接收器可能被换插，重新学习设备 ID
+                // 兜底：长时间无消息 → 视为手柄断开，显示 --（防止漏掉断开标志消息）
+                if (after - last_msg_ms >= (ULONGLONG)cfg.g7_offline_ms)
+                    MarkOffline();
+            }
             continue;
         }
 

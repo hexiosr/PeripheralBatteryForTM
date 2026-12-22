@@ -1,6 +1,7 @@
 #include "Plugin.h"
 #include "PluginConfig.h"
 #include "VersionCheck.h" // 版本宏 + 一致性断言（Version.h 只有宏，供 rc 使用）
+#include "InputActivity.h"
 #include <windows.h>
 
 extern HMODULE g_hDllModule; // dllmain.cpp：本 DLL 模块句柄
@@ -16,8 +17,8 @@ Plugin::Plugin()
     // 设备索引 → 读取器（数量变化由 Plugin.h 的 static_assert 拦下）
     m_readers[0] = &m_ds_reader;    // DS5
     m_readers[1] = &m_g7_reader;    // GAMESIR G7 Pro
-    m_readers[2] = &m_mouse_reader; // MCHOSE A5 Ultra
-    m_readers[3] = &m_key_reader;   // MCHOSE G87
+    m_readers[2] = &m_a5_reader; // MCHOSE A5 Ultra
+    m_readers[3] = &m_g87_reader;   // MCHOSE G87
     m_readers[4] = &m_k5_reader;    // MCHOSE K5 Ultra
 
     // 预填显示数组：首次 DataRequired 之前，自绘也能按完整布局计算宽度
@@ -26,18 +27,26 @@ Plugin::Plugin()
         m_show[i] = kDefaultShow[i];
         m_order[i] = kDefaultOrder[i];
     }
-    m_display_count = 0;
+    auto initial = std::make_shared<DisplaySnapshot>();
     for (int i = 0; i < kDeviceCount; ++i)
     {
         const int dev = m_order[i];
         if (m_show[dev])
-            m_display[m_display_count++].name = PluginConfig::Instance().Name(dev);
+            initial->display[initial->display_count++].name = PluginConfig::Instance().Name(dev);
     }
+    m_disp_snapshot = std::move(initial);
 }
 
 Plugin& Plugin::Instance()
 {
     return m_instance;
+}
+
+Plugin::~Plugin()
+{
+    // 先停 Raw Input 窗口线程；之后各 Reader 的析构会 Stop + join 自己的工作线程，
+    // 期间即使再 Poll 也只会回退到轮询，不会访问已释放的状态。
+    inputact::StopRawInput();
 }
 
 IPluginItem* Plugin::GetItem(int index)
@@ -81,7 +90,7 @@ const wchar_t* Plugin::GetInfo(PluginInfoIndex index)
 const wchar_t* Plugin::GetTooltipInfo()
 {
     // 宿主拿到的指针要一直有效到它用完为止，不能直接交内部缓冲
-    // （刷新线程会重写 m_tooltip，旧缓冲随时可能被释放）
+    // （刷新线程会换掉快照，旧字符串的底层缓冲随时可能被释放）
     static thread_local std::wstring buf;
     buf = TooltipCopy();
     return buf.c_str();
@@ -91,6 +100,7 @@ void Plugin::OnInitialize(ITrafficMonitor* pApp)
 {
     m_app = pApp;
     LoadConfig();
+    inputact::StartRawInput(); // 失败时各 Reader 自动回退到轮询
 }
 
 // ============ 选项配置（勾选显示哪些设备，存 ini） ============

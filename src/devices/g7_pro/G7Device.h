@@ -16,7 +16,9 @@
 //    本插件提供粗档（0/33/66/100）显示
 // ============================================================
 #include <windows.h>
+#include <atomic>
 #include <string>
+#include "OverlappedIo.h"
 
 class G7Device
 {
@@ -29,8 +31,9 @@ public:
     void Close();
     bool IsOpen() const { return m_handle != INVALID_HANDLE_VALUE; }
 
-    // 阻塞读取一条上游消息（至多 timeout_ms），成功返回 true
-    bool ReadMessage(BYTE* buf, int& len, DWORD timeout_ms);
+    // 读取一条上游消息（至多 timeout_ms，可被 cancel 打断）
+    overlapped::Result ReadMessage(BYTE* buf, int& len, DWORD timeout_ms,
+                                   const std::atomic<bool>* cancel);
 
 private:
     HANDLE m_handle = INVALID_HANDLE_VALUE;

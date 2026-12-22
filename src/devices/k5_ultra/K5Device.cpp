@@ -13,6 +13,7 @@ static constexpr BYTE   MODERN_VERSION     = 0x01;
 static constexpr BYTE   CMD_STATUS_LO      = 0x00; // 命令 0x0900（小端）
 static constexpr BYTE   CMD_STATUS_HI      = 0x09;
 static constexpr BYTE   BUSY_MARK          = 0xFF; // payload 只有 1 字节 0xFF = 设备忙
+static constexpr DWORD  REPORT_LEN         = 64;   // In/Out 报告均为 64 字节（含 Report ID）
 
 // [2..end) 异或：请求校验覆盖 [2..7]，应答校验覆盖 [2..8+payload)
 static BYTE XorSum(const BYTE* frame, int end)
@@ -90,8 +91,10 @@ bool K5Device::OpenPath(const std::wstring& path)
     HidD_FreePreparsedData(ppd);
     CloseHandle(probe);
 
-    // 0x4D 是 64 字节定长报告；短报文集合（如 FF0B 的 61 字节）不是电量通道
-    if (!is_k5 || caps.InputReportByteLength < 64 || caps.OutputReportByteLength < 64)
+    // 0x4D 是 64 字节定长报告；短报文集合（如 FF0B 的 61 字节）不是电量通道。
+    // 同时必须挡住更长的报告：QueryBattery 使用固定 64 字节请求/256 字节接收缓冲。
+    if (!is_k5 || caps.InputReportByteLength != REPORT_LEN ||
+        caps.OutputReportByteLength != REPORT_LEN)
         return false;
 
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
@@ -173,16 +176,24 @@ bool K5Device::ParseResponse(const BYTE* frame, int len, BatteryReading& out)
 
 bool K5Device::QueryBattery(BatteryReading& out, const std::atomic<bool>& cancel)
 {
-    if (!m_hDevice || m_output_length < 64 || m_input_length < 64)
+    if (!m_hDevice || m_output_length != REPORT_LEN || m_input_length != REPORT_LEN)
         return false;
 
     // 队列里可能积着上次查询或鼠标移动的输入报告，先排空，
     // 否则容易把上一轮的应答当成这次的读数
     BYTE drain[256];
     DWORD dropped = 0;
-    while (!cancel.load() && ReadReport(drain, m_input_length, 10, cancel, dropped)) {}
+    constexpr int kMaxDrainReports = 64;
+    const ULONGLONG drain_deadline = GetTickCount64() + 80;
+    for (int i = 0;
+         i < kMaxDrainReports && !cancel.load() && GetTickCount64() < drain_deadline;
+         ++i)
+    {
+        if (!ReadReport(drain, m_input_length, 10, cancel, dropped))
+            break;
+    }
 
-    BYTE req[64] = {0};
+    BYTE req[REPORT_LEN] = {0};
     req[0] = MODERN_RID;
     req[1] = MODERN_VERSION;
     req[2] = 0;                 // flags：必须 0，写 1 设备会一直回忙帧
