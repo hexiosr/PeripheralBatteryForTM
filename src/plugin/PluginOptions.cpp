@@ -3,138 +3,161 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
-#include <cstdio>
+#include <gdiplus.h>
+#include <algorithm>
+#include <cmath>
+#include <cwchar>
 #include <string>
 #include <vector>
 
-// ============ 选项设置对话框（Win11 风格自绘） ============
-// 左卡片「设备」：白色复选列表（勾选 = 任务栏显示）+ 上移 / 下移 + 双击改名
-// 右卡片「详情」：当前设备名（可就地改名）+ 「外观 / 刷新策略」两个页签
-//   外观：阈值、数字缩放、环距、三档配色、百分号 / 电量环、无数据文案
-//   刷新：该设备自己的各项时间间隔
-// 底部：全局布局（设备间距 / 左右边距 / 分隔线）→ 恢复默认 / 确定 / 应用 / 取消
-// 按钮自绘（圆角、悬停/按下态，默认按钮主题蓝）；Win11 下窗口圆角
-// 所有文本按当前 DPI 与实际字体度量排版，字体放大不会裁切。
+// ============ 选项设置对话框（Fluent 风格自绘） ============
+// 左侧设备列表（开关）+ 右侧详情（纯文字页签）+ 底部全局布局。
+// 所有标签/说明/卡片都由父窗口用 GDI/GDI+ 绘制，只有输入框、按钮、列表和
+// 色块是子控件；外观参考 WinUI Gallery / Windows 11 Settings 的浅色卡片风格。
 
 namespace {
 
-constexpr UINT IDC_DEVLIST = 500;  // 设备复选列表（自绘行）
-constexpr UINT IDC_DEVWARN = 569;  // 全部取消勾选时的提示
+constexpr UINT IDC_DEVLIST = 500;
 constexpr UINT IDC_UP = 600;
 constexpr UINT IDC_DOWN = 601;
-constexpr UINT IDC_RENAME = 603;
-constexpr UINT IDC_RENAME_OK = 604;     // 改名中：「重命名」按钮换成「确认 / 取消」
-constexpr UINT IDC_RENAME_CANCEL = 605;
-constexpr UINT_PTR kRenameBlurTimer = 1; // 改名输入框失焦后的延迟提交定时器
-constexpr UINT IDC_DEVNAME = 590;  // 就地改名输入框（叠在选中行上）
 constexpr UINT IDC_RESET = 602;
+constexpr UINT IDC_RENAME = 603;
+constexpr UINT IDC_RENAME_OK = 604;
+constexpr UINT IDC_RENAME_CANCEL = 605;
+constexpr UINT IDC_DEV_RESET = 606;
+constexpr UINT_PTR kRenameBlurTimer = 1;
+constexpr UINT IDC_DEVNAME = 590;
 constexpr UINT IDC_OK = 700;
 constexpr UINT IDC_CANCEL = 701;
 constexpr UINT IDC_APPLY = 702;
-constexpr UINT IDC_TAB_APP = 710;     // 页签：外观
-constexpr UINT IDC_TAB_REF = 711;     // 页签：刷新策略
-constexpr UINT IDC_DETAIL_NAME = 712; // 详情卡标题（设备名，随选中设备变化）
+constexpr UINT IDC_TAB_APP = 710;
+constexpr UINT IDC_TAB_REF = 711;
 
-// 单实例标签：一次只显示一台设备、一个页签，标签不必按设备重复创建。
-// 隐藏的输入框（其余设备 / 另一个页签）只是重叠堆在同一块区域里，切换时 ShowWindow。
-constexpr UINT IDC_LBL_NUM0 = 720;      // 720..723：外观数值标签
-constexpr UINT IDC_LBL_COLORROW0 = 724; // 724..726：高 / 中 / 低电量
-constexpr UINT IDC_LBL_COLORHEAD0 = 727;// 727..728：深色 / 浅色任务栏
-constexpr UINT IDC_LBL_NOREAD = 729;    // 「无数据时显示」
-// ID 一律按 kDeviceCount / kRefFieldsCount 留足区间：
-// 加设备或加刷新项时，越界会撞上下一段，症状是某个标签被顶掉
 constexpr int kRefFieldsCount = 19;
-constexpr UINT IDC_LBL_REF0 = 730;      // 730..759：刷新策略标签（20 项，留到 30 项）
-constexpr UINT IDC_LBL_CAP_COLOR = 780; // 「电量配色」小标题
-constexpr UINT IDC_LBL_GLOBAL = 781;    // 「全局布局」分组标签
-constexpr UINT IDC_REF0 = 800;          // 800..859：刷新策略（20 项，留到 60 项）
-constexpr UINT IDC_NUM0 = 880;          // 880..903：外观数值 dev*4 + i（6 设备 = 24）
-constexpr UINT IDC_NOREAD0 = 910;       // 910..915：无数据时显示的文本（按设备）
-constexpr UINT IDC_SHOW_SEP = 916;      // 显示设备分隔线（全局）
-constexpr UINT IDC_DBLCLICK_OPEN = 917; // 双击任务栏电量区域打开显示设置（全局）
-constexpr UINT IDC_SHOWPCT0 = 920;      // 920..925：显示百分号（按设备）
-constexpr UINT IDC_LAY0 = 930;          // 930：设备间距 / 931：左右边距（全局）
-constexpr UINT IDC_COLOR0 = 950;        // 950..985：外观配色 dev*6 + slot（RRGGBB）
+constexpr UINT IDC_REF0 = 800;      // 800..818：刷新策略
+constexpr UINT IDC_NUM0 = 880;      // 880..899：外观数值 dev*4 + i
+constexpr UINT IDC_NOREAD0 = 910;   // 910..914：无数据时显示的文本
+constexpr UINT IDC_SHOW_SEP = 916;
+constexpr UINT IDC_DBLCLICK_OPEN = 917;
+constexpr UINT IDC_SHOWPCT0 = 920;  // 920..924：显示百分号
+constexpr UINT IDC_LAY0 = 930;      // 930..931：设备间距 / 左右边距
+constexpr UINT IDC_COLOR0 = 950;    // 950..979：外观配色 dev*6 + slot
 
-constexpr COLORREF kDlgBg = RGB(247, 247, 248);
+constexpr int kColorRowsCount = 3;
+constexpr int kColorCount = 6;
+constexpr int kChipCount = kDeviceCount * kColorCount;
+constexpr size_t kNoReadMax = 15;
+constexpr size_t kDevNameMax = 31;
 
-// 布局按 DPI 与实际字体度量计算：字体放大（125%/150%）时标签与输入框同步加宽加高，
-// 不会出现文字被裁切。g_lay 在打开对话框时由 ComputeLayout 填充，绘制过程也读它。
+// ---- 颜色：浅色 Fluent 调色板 ----
+const COLORREF kInk = RGB(15, 23, 42);          // #0F172A
+const COLORREF kInk2 = RGB(51, 65, 85);         // #334155
+const COLORREF kMuted = RGB(100, 116, 139);     // #64748B
+const COLORREF kFaint = RGB(148, 163, 184);     // #94A3B8
+const COLORREF kAccent = RGB(37, 99, 235);      // #2563EB
+const COLORREF kAccentDark = RGB(29, 78, 216);  // #1D4ED8
+const COLORREF kAccentSoft = RGB(234, 242, 255); // #EAF2FF
+const COLORREF kLine = RGB(226, 232, 240);      // #E2E8F0
+const COLORREF kFieldBg = RGB(248, 250, 252);   // #F8FAFC
+const COLORREF kInputBorder = RGB(213, 222, 235);
+const COLORREF kWarm = RGB(180, 83, 9);
+constexpr DWORD kDlgStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | WS_CLIPCHILDREN;
+constexpr const wchar_t* kDeviceListClass = L"PeripheralBattery.DeviceList";
+
+// ---- 缩放与尺寸 ----
 int g_dpi = 96;
-
 int S(int v) { return MulDiv(v, g_dpi, 96); }
-
 int Max2(int a, int b) { return a > b ? a : b; }
 int Min2(int a, int b) { return a < b ? a : b; }
 
-// 显示设置的整体布局。
-// 结构：浅灰画布上两张白色圆角卡片——
-//   左「设备」：复选列表（勾选 = 任务栏显示）+ 上移 / 下移 / 改名；
-//   右「详情」：当前选中设备的名称、类别，下面「外观 / 刷新策略」两个页签。
-// 两张卡片等高，底部一行全局布局参数，最下面是按钮行。
-// 所有纵向偏移都在 ComputeLayoutPass 里算好，创建控件与绘制共用同一组数值。
 struct DlgLayout
 {
     int w = 0, h = 0;
-    int margin = 14;
-    int field_h = 22, field_step = 26;
-    int btn_h = 32, btn_w = 96, btn_action_w = 84;
-    int pad = 14;       // 卡片内边距
-    int card_gap = 12;  // 左右卡片间距
-    int radius = 10;    // 卡片圆角
+    int margin = 0;
+    int field_h = 0, field_inset = 0, edit_h = 0;
 
-    // 左侧：设备卡片
-    int left_x = 0, left_y = 0, left_w = 0, left_h = 0;
-    int left_content = 0;                                // 卡片内容宽（列表与按钮列取较宽者）
-    int left_cap_y = 0;                                  // 「设备」小标题
-    int list_x = 0, list_y = 0, list_w = 0, list_h = 0, row_h = 32;
-    int half_w = 0, updown_y = 0;                        // 上移 / 下移 并排
-    int hint_y = 0, hint_w = 0, hint_x = 0;              // 列表下方的提示（两种状态互斥）
+    // 三张主卡片
+    int left_x = 0, left_y = 0, left_w = 0, left_h = 0, left_pad = 0;
+    int right_x = 0, right_y = 0, right_w = 0, right_h = 0, right_pad = 0;
+    int bottom_x = 0, bottom_y = 0, bottom_w = 0, bottom_h = 0, bottom_pad = 0;
+    int content_x = 0, content_w = 0;
 
-    // 右侧：详情卡片
-    int right_x = 0, right_y = 0, right_w = 0, right_h = 0;
-    int name_y = 0;                                      // 设备名
-    int name_btn_x = 0, name_btn_y = 0, name_btn_w = 0;  // 设备名右侧的「重命名」
-    int name_act_w = 0, name_ok_x = 0, name_cancel_x = 0; // 改名中的「确认 / 取消」两个按钮
-    int name_reserve_w = 0;                              // 标题右侧给按钮预留的总宽（取单按钮/双按钮较宽者）
-    int tab_y = 0, tab_h = 28, tab_w = 0;                // 两个页签（等宽）
-    int body_y = 0;                                      // 页签内容区起点
-    int body_btm = 0;                                    // 内容区底线（卡片内）
+    // 左侧设备卡片
+    int left_title_y = 0, left_sub_y = 0;
+    int list_x = 0, list_y = 0, list_w = 0, list_h = 0, row_h = 0;
+    int reorder_y = 0, reorder_h = 0, reorder_gap = 0, reorder_w = 0;
+    int hint_y = 0, hint_h = 0;
 
-    // 页签内容：外观
-    int num_lbl_w[2] = {}, num_edit_w = 56, num_col_gap = 14;
-    int cap_color_y = 0, color_head_y = 0, color_row_y = 0;
-    int color_lbl_w = 0, chip_w = 0, chip_off[3] = {};
-    int pct_y = 0, pct_w = 0, noread_lbl_w = 0, noread_edit_w = 56;
+    // 右侧设备头部
+    int name_x = 0, name_y = 0, name_h = 0;
+    int rename_x = 0, rename_y = 0, rename_w = 0, rename_h = 0;
+    int name_act_w = 0, name_ok_x = 0, name_cancel_x = 0;
+    int name_field_x = 0, name_field_y = 0, name_field_w = 0, name_field_h = 0;
+    int name_edit_x = 0, name_edit_y = 0, name_edit_w = 0, name_edit_h = 0;
 
-    // 页签内容：刷新策略
-    int ref_lbl_w = 0, ref_edit_w = 64, ref_col_gap = 14;
-    int ref_y0 = 0;
+    // 页签
+    int tab_x = 0, tab_y = 0, tab_w = 0, tab_h = 0, tab_inset = 0;
+    int tab_btn_y = 0, tab_btn_h = 0, tab_btn_w = 0, tab_btn_x[2] = {};
+    int devreset_x = 0, devreset_y = 0, devreset_w = 0, devreset_h = 0;
+    int body_y = 0;
 
-    // 底部
-    int global_y = 0, global_h = 34;
-    int g_cap_x = 0, g_cap_w = 0, g_sep_x = 0;           // 「全局布局」与它后面的竖分隔线
+    // 外观页
+    int sec1_title_y = 0, sec1_card_y = 0, sec1_card_h = 0;
+    int num_col_x[2] = {}, num_lbl_y[2] = {}, num_field_y[2] = {};
+    int num_field_w = 0;
+
+    int sec2_title_y = 0, sec2_card_y = 0, sec2_card_h = 0;
+    int color_head_y = 0, color_row_y[2] = {};
+    int color_lbl_x = 0, color_lbl_w = 0;
+    int color_chip_x[3] = {}, color_chip_w = 0, color_chip_h = 0, color_chip_gap = 0;
+
+    int bottom_row_y = 0, bottom_row_h = 0;
+    int showpct_x = 0, showpct_y = 0, showpct_w = 0, showpct_h = 0;
+    int noread_lbl_x = 0, noread_field_x = 0, noread_field_y = 0;
+    int noread_field_w = 0, noread_field_h = 0;
+
+    // 刷新策略页
+    int ref_title_y = 0, ref_sub_y = 0, ref_card_y = 0, ref_card_h = 0;
+    int ref_x[2] = {}, ref_field_w = 0;
+    int ref_lbl_y[8] = {}, ref_field_y[8] = {}, ref_rows = 0;
+    int ref_callout_y = 0, ref_callout_h = 0;
+    int ref_callout_pad = 0, ref_callout_icon = 0, ref_callout_text_x = 0;
+    int ref_callout_text_w = 0, ref_callout_title_h = 0, ref_callout_body_h = 0;
+
+    // 底部全局布局
+    int g_cap_x = 0, g_cap_y = 0, g_cap_w = 0;
     int g_lbl_x[2] = {}, g_lbl_w = 0, g_ed_x[2] = {}, g_ed_w = 0;
-    int g_chk_x = 0, g_chk_w = 0, g_chk2_x = 0, g_chk2_w = 0;
-    int bottom_y = 0;
+    int g_field_y = 0, g_field_h = 0;
+    int g_tog_x[2] = {}, g_tog_w[2] = {}, g_tog_y = 0, g_tog_h = 0;
+    int g_reset_x = 0, g_reset_y = 0, g_reset_w = 0, g_reset_h = 0;
+
+    // 底部按钮
+    int btn_y = 0, btn_h = 0;
+    int btn_ok_x = 0, btn_ok_w = 0;
+    int btn_apply_x = 0, btn_apply_w = 0;
+    int btn_cancel_x = 0, btn_cancel_w = 0;
 };
 DlgLayout g_lay;
 
-// 详情面板当前显示的设备与页签（0 = 外观，1 = 刷新策略）
 int g_cur_dev = 0;
 int g_cur_tab = 0;
-HFONT g_name_font = nullptr; // 详情卡标题字体（就地改名时输入框沿用同一字号）
+
+HFONT g_font_base = nullptr;
+HFONT g_font_small = nullptr;
+HFONT g_font_section = nullptr;
+HFONT g_font_list = nullptr;
+HFONT g_font_name = nullptr;
+HFONT g_font_mono = nullptr;
 
 struct RefField
 {
     const wchar_t* label;
     int lo, hi;
     int RefreshConfig::* member;
-    int dev;             // 所属设备（0..kDeviceCount-1），决定落在哪一张设备卡片里
-    const wchar_t* tip;  // 鼠标悬停时的说明
+    int dev;
+    const wchar_t* tip;
 };
 
-// 刷新策略：每个设备一张卡片，卡片标题用玩家自定义的设备名，其中每行一项
 const RefField kRefFields[kRefFieldsCount] = {
     { L"休眠判定", 1, 86400, &RefreshConfig::kb_wake_ms, 3,
       L"闲置满这么多秒后的第一次按键算唤醒，并立刻查询一次电量；连续打字时不会误触发。默认 60 秒。" },
@@ -176,7 +199,6 @@ const RefField kRefFields[kRefFieldsCount] = {
       L"手柄在位时每隔这么多秒读一次电量；刚接入会立刻读一次。默认 60 秒。" },
 };
 
-// 外观数值（每台设备各一份）
 struct NumField
 {
     const wchar_t* label;
@@ -185,7 +207,6 @@ struct NumField
     const wchar_t* tip;
 };
 
-// 2 列 × 2 行，顺序决定格子位置
 const NumField kNumFields[4] = {
     { L"高电量分界 %", 1, 100, &DeviceStyle::level_high,
       L"电量大于等于该值时使用高电量颜色。默认 50。" },
@@ -198,7 +219,6 @@ const NumField kNumFields[4] = {
 };
 constexpr int kNumFieldsCount = 4;
 
-// 全局布局参数（右上「布局」组）
 struct LayoutField
 {
     const wchar_t* label;
@@ -215,39 +235,59 @@ const LayoutField kLayoutFields[2] = {
 };
 constexpr int kLayoutFieldsCount = 2;
 
-// 外观配色：每台设备 3 档电量 × 深/浅两套配色
-// slot = 档位 * 2 + 主题（0=深色任务栏，1=浅色任务栏）
 const wchar_t* const kColorRows[3] = { L"高电量", L"中电量", L"低电量" };
-constexpr int kColorRowsCount = 3;
 const wchar_t* const kColorHeads[2] = { L"深色任务栏", L"浅色任务栏" };
-constexpr int kColorCount = 6;
-
-COLORREF DeviceStyle::* const kColorMembers[kColorCount] = {
-    &DeviceStyle::green_dark, &DeviceStyle::green_light,
-    &DeviceStyle::yellow_dark, &DeviceStyle::yellow_light,
-    &DeviceStyle::red_dark, &DeviceStyle::red_light,
-};
-
-const wchar_t* const kNoReadLabel = L"无数据时显示";
-const wchar_t* const kColorCaption = L"电量配色";
 const wchar_t* const kShowSepLabel = L"显示设备分隔线";
 const wchar_t* const kDblClickLabel = L"双击打开显示设置";
 const wchar_t* const kShowPctLabel = L"显示百分号";
-const wchar_t* const kAppCaption = L"外观";  // 卡片内的分段标题
-constexpr size_t kNoReadMax = 15;
-constexpr size_t kDevNameMax = 31;
+const wchar_t* const kNoReadLabel = L"无数据时显示";
+const wchar_t* const kRefCalloutTitle = L"什么时候会查询电量";
+const wchar_t* const kRefCalloutBody =
+    L"正在使用时按「刷新间隔」查询；\n闲置后第一次操作会被视为唤醒，并立刻查询一次。";
 
-// 对话框期间的设备名工作副本：列表行与「刷新策略」卡片标题都从这里取，
-// 确定 / 应用时才随其余参数一起写回，取消则整体丢弃。
+COLORREF DeviceStyle::* const kColorMembers[kColorCount] = {
+    &DeviceStyle::green_dark,   &DeviceStyle::green_light,
+    &DeviceStyle::yellow_dark,  &DeviceStyle::yellow_light,
+    &DeviceStyle::red_dark,     &DeviceStyle::red_light,
+};
+
+const wchar_t* const kDeviceKind[kDeviceCount] = {
+    L"PlayStation 手柄", L"Xbox 协议手柄", L"无线鼠标", L"无线键盘", L"无线鼠标"
+};
+const wchar_t* const kDeviceMono[kDeviceCount] = { L"DS5", L"G7", L"A5", L"G87", L"K5" };
+
+COLORREF DeviceStyleFor(int dev, COLORREF& soft)
+{
+    switch (dev)
+    {
+    case 0: soft = RGB(239, 235, 255); return RGB(109, 74, 255);
+    case 1: soft = RGB(224, 247, 243); return RGB(13, 148, 136);
+    case 2: soft = RGB(224, 242, 254); return RGB(2, 132, 199);
+    case 3: soft = RGB(234, 234, 254); return RGB(99, 102, 241);
+    default: soft = RGB(254, 243, 199); return RGB(217, 119, 6);
+    }
+}
+
 std::wstring g_dlg_names[kDeviceCount];
-int g_rename_dev = -1;  // 正在改名的设备，-1 表示没有
+int g_rename_dev = -1;
 HWND g_name_edit = nullptr;
-HFONT g_list_font = nullptr;
 
-// 全部取消勾选时任务栏只剩占位项，设备卡片下方给出提示，免得被当成插件失效
-const wchar_t* const kWarnAllUnchecked = L"全部未勾选，\n任务栏只剩占位项";
+COLORREF g_chip_color[kChipCount] = {};
+COLORREF g_cust_colors[16] = {};
 
-int MeasureText(HDC hdc, HFONT font, const wchar_t* s, int* out_h)
+WNDPROC g_origBtnProc = nullptr;
+HWND g_hover_btn = nullptr;
+int g_hover_row = -1;
+HWND g_hTip = nullptr;
+
+// 自绘标签没有自己的 HWND，用 TTF_SUBCLASS 的矩形工具恢复原来的悬停说明。
+constexpr UINT_PTR kTipNumBase = 0x7100;
+constexpr UINT_PTR kTipRefBase = 0x7200;
+constexpr UINT_PTR kTipLayoutBase = 0x7300;
+
+// ---- 基础绘制辅助 ----
+
+int MeasureText(HDC hdc, HFONT font, const wchar_t* s, int* out_h = nullptr)
 {
     HGDIOBJ old = SelectObject(hdc, font);
     SIZE sz{};
@@ -258,151 +298,376 @@ int MeasureText(HDC hdc, HFONT font, const wchar_t* s, int* out_h)
     return sz.cx;
 }
 
-// 定义在下方（EndRename 改名后需要用，先声明）
-void UpdateDetailHeader(HWND hDlg);
-
-// 按当前 DPI 与字体度量计算整套布局：字体放大（125%/150%）时标签与输入框同步放大，文字不裁切。
-// compact = 屏幕高度放不下时用更紧的行距（是否启用由下面的 ComputeLayout 决定）。
-void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
+int MeasureWrappedHeight(HDC hdc, HFONT font, int width, const wchar_t* text)
 {
-    g_lay = DlgLayout{}; // 每轮从零算，避免 Max2 把上一轮的值带过来
+    HGDIOBJ old = SelectObject(hdc, font);
+    RECT rc{ 0, 0, width, 0 };
+    DrawTextW(hdc, text, -1, &rc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(hdc, old);
+    return rc.bottom - rc.top;
+}
+
+void DrawTextIn(HDC dc, HFONT font, COLORREF color, int x, int y, int w, int h,
+                const wchar_t* text, UINT flags)
+{
+    if (!text || w <= 0 || h <= 0)
+        return;
+    HGDIOBJ old = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    RECT rc{ x, y, x + w, y + h };
+    DrawTextW(dc, text, -1, &rc, flags | DT_NOPREFIX);
+    SelectObject(dc, old);
+}
+
+ULONG_PTR GdiplusToken()
+{
+    static ULONG_PTR token = 0;
+    static bool ok = [] {
+        Gdiplus::GdiplusStartupInput input;
+        return Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok;
+    }();
+    return ok ? token : 0;
+}
+
+Gdiplus::Color Gp(COLORREF c, BYTE a = 255)
+{
+    return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
+}
+
+void AddRoundRect(Gdiplus::GraphicsPath& path, const Gdiplus::RectF& r, float rad)
+{
+    float d = rad * 2.0f;
+    d = (std::min)(d, (std::min)(r.Width, r.Height));
+    if (d <= 0.0f)
+    {
+        path.AddRectangle(r);
+        return;
+    }
+    path.AddArc(r.X, r.Y, d, d, 180.0f, 90.0f);
+    path.AddArc(r.X + r.Width - d, r.Y, d, d, 270.0f, 90.0f);
+    path.AddArc(r.X + r.Width - d, r.Y + r.Height - d, d, d, 0.0f, 90.0f);
+    path.AddArc(r.X, r.Y + r.Height - d, d, d, 90.0f, 90.0f);
+    path.CloseFigure();
+}
+
+void FillRoundRect(Gdiplus::Graphics& g, float x, float y, float w, float h, float r,
+                   const Gdiplus::Color& c)
+{
+    Gdiplus::SolidBrush b(c);
+    Gdiplus::GraphicsPath p;
+    AddRoundRect(p, Gdiplus::RectF(x, y, w, h), r);
+    g.FillPath(&b, &p);
+}
+
+void StrokeRoundRect(Gdiplus::Graphics& g, float x, float y, float w, float h, float r,
+                     const Gdiplus::Pen& pen)
+{
+    Gdiplus::GraphicsPath p;
+    AddRoundRect(p, Gdiplus::RectF(x, y, w, h), r);
+    g.DrawPath(&pen, &p);
+}
+
+void DrawCard(Gdiplus::Graphics& g, int x, int y, int w, int h, int radius, bool shadow)
+{
+    if (shadow)
+    {
+        FillRoundRect(g, (float)x - S(1), (float)y + S(3), (float)w + S(2), (float)h, (float)radius + S(1),
+                      Gdiplus::Color(10, 15, 23, 42));
+        FillRoundRect(g, (float)x, (float)y + S(6), (float)w, (float)h, (float)radius,
+                      Gdiplus::Color(7, 15, 23, 42));
+    }
+    FillRoundRect(g, (float)x, (float)y, (float)w, (float)h, (float)radius, Gdiplus::Color(255, 255, 255, 255));
+    Gdiplus::Pen pen(Gdiplus::Color(255, 226, 232, 240), 1.0f);
+    StrokeRoundRect(g, (float)x + 0.5f, (float)y + 0.5f, (float)w - 1.0f, (float)h - 1.0f, (float)radius, pen);
+}
+
+void DrawSubCard(Gdiplus::Graphics& g, int x, int y, int w, int h, int radius)
+{
+    FillRoundRect(g, (float)x, (float)y, (float)w, (float)h, (float)radius, Gp(RGB(249, 251, 254)));
+    Gdiplus::Pen pen(Gdiplus::Color(255, 231, 237, 246), 1.0f);
+    StrokeRoundRect(g, (float)x + 0.5f, (float)y + 0.5f, (float)w - 1.0f, (float)h - 1.0f, (float)radius, pen);
+}
+
+void DrawSwitch(HDC dc, int x, int y, int w, int h, bool on)
+{
+    if (!GdiplusToken())
+        return;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+    // 轨道做轻微纵向渐变，边线比纯色块更柔和；关闭时不用偏蓝的灰色。
+    Gdiplus::RectF track((float)x, (float)y, (float)w, (float)h);
+    Gdiplus::LinearGradientBrush track_brush(
+        track, Gp(on ? RGB(87, 146, 255) : RGB(226, 232, 241)),
+        Gp(on ? RGB(45, 103, 235) : RGB(202, 213, 227)), 90.0f);
+    Gdiplus::GraphicsPath track_path;
+    AddRoundRect(track_path, track, (float)h * 0.5f);
+    g.FillPath(&track_brush, &track_path);
+    Gdiplus::Pen track_edge(Gdiplus::Color(on ? 34 : 28, 15, 23, 42), 1.0f);
+    g.DrawPath(&track_edge, &track_path);
+
+    // 滑块比轨道矮一圈，并带很轻的下投影，不再是一整块贴边的白圆。
+    const float d = (float)h - 6.0f;
+    const float kx = on ? (float)(x + w) - d - 3.0f : (float)x + 3.0f;
+    const float ky = (float)y + 3.0f;
+    Gdiplus::SolidBrush shadow(Gdiplus::Color(34, 15, 23, 42));
+    g.FillEllipse(&shadow, kx, ky + 0.8f, d, d);
+    Gdiplus::SolidBrush knob(Gdiplus::Color(255, 255, 255, 255));
+    g.FillEllipse(&knob, kx, ky, d, d);
+    Gdiplus::Pen knob_edge(Gdiplus::Color(24, 15, 23, 42), 1.0f);
+    g.DrawEllipse(&knob_edge, kx + 0.5f, ky + 0.5f, d - 1.0f, d - 1.0f);
+}
+
+// 底部按钮在渐变背景上，不是白色卡片里。WS_CLIPCHILDREN 下必须自己把
+// 按钮圆角外侧的底图补回来，否则会留下上一次按钮状态的方形残色。
+void PaintFooterBackdrop(HDC dc, int w, int h, int offset_x, int offset_y)
+{
+    if (!GdiplusToken())
+        return;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g.TranslateTransform((Gdiplus::REAL)offset_x, (Gdiplus::REAL)offset_y);
+    Gdiplus::LinearGradientBrush bg(Gdiplus::RectF(0, 0, (float)w, (float)h),
+                                    Gp(RGB(235, 244, 255)), Gp(RGB(249, 251, 255)), 35.0f);
+    g.FillRectangle(&bg, 0, 0, w, h);
+    Gdiplus::SolidBrush blob1(Gdiplus::Color(70, 191, 219, 254));
+    g.FillEllipse(&blob1, (float)w - S(230), (float)-S(140), (float)S(360), (float)S(360));
+    Gdiplus::SolidBrush blob2(Gdiplus::Color(55, 221, 214, 254));
+    g.FillEllipse(&blob2, (float)-S(150), (float)h - S(170), (float)S(340), (float)S(340));
+}
+
+void DrawFieldBox(HDC dc, int x, int y, int w, int h, bool focused)
+{
+    if (!GdiplusToken())
+        return;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    const float radius = (float)S(12);
+    FillRoundRect(g, (float)x, (float)y, (float)w, (float)h, radius, Gp(kFieldBg));
+    // 点击后只把边框变蓝：不加外发光，也不让输入控件自己露出方形白底。
+    Gdiplus::Pen pen(focused ? Gp(kAccent) : Gp(kInputBorder), focused ? 1.5f : 1.0f);
+    StrokeRoundRect(g, (float)x + 0.5f, (float)y + 0.5f, (float)w - 1.0f, (float)h - 1.0f, radius, pen);
+}
+
+void DrawDeviceTile(HDC dc, int x, int y, int size, int dev)
+{
+    COLORREF soft = RGB(234, 242, 255), strong = kAccent;
+    strong = DeviceStyleFor(dev, soft);
+    if (GdiplusToken())
+    {
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        FillRoundRect(g, (float)x, (float)y, (float)size, (float)size, (float)size * 0.28f, Gp(soft));
+    }
+    DrawTextIn(dc, g_font_mono, strong, x, y, size, size, kDeviceMono[dev],
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+void DrawTag(HDC dc, int x, int y, int w, int h, const wchar_t* text)
+{
+    if (GdiplusToken())
+    {
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        FillRoundRect(g, (float)x, (float)y, (float)w, (float)h, (float)h * 0.5f, Gp(kAccentSoft));
+    }
+    DrawTextIn(dc, g_font_small, kAccentDark, x, y, w, h, text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+// ---- 颜色选择/格式化 ----
+
+COLORREF DarkenColor(COLORREF c)
+{
+    return RGB(GetRValue(c) * 3 / 4, GetGValue(c) * 3 / 4, GetBValue(c) * 3 / 4);
+}
+
+COLORREF ChipTextColor(COLORREF c)
+{
+    const int luma = ((int)GetRValue(c) * 299 + (int)GetGValue(c) * 587 + (int)GetBValue(c) * 114) / 1000;
+    return luma > 150 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+}
+
+// ---- 布局 ----
+
+void ComputeLayoutPass(HWND hDlg, bool compact)
+{
+    g_lay = DlgLayout{};
     DlgLayout& L = g_lay;
-    L.margin = S(compact ? 12 : 16);
-    L.pad = S(compact ? 12 : 15);
-    L.card_gap = S(compact ? 10 : 12);
-    L.radius = S(10);
-    L.btn_action_w = S(84);
-    L.btn_h = S(compact ? 28 : 32);
 
     HDC hdc = GetDC(hDlg);
-    int text_h = 0;
-    MeasureText(hdc, font, L"国Ag", &text_h);
-    L.field_h = Max2(text_h + S(8), S(22));
-    L.field_step = Max2(text_h + S(12), S(compact ? 24 : 28));
-    L.tab_h = Max2(text_h + S(12), S(28));
-    L.row_h = Max2(text_h + S(16), S(30));
-    L.btn_w = Max2(MeasureText(hdc, font, L"恢复默认", nullptr) + S(24), S(90));
+    int thBase = 0, thSmall = 0, thSection = 0, thName = 0;
+    MeasureText(hdc, g_font_base, L"国Ag", &thBase);
+    MeasureText(hdc, g_font_small, L"国Ag", &thSmall);
+    MeasureText(hdc, g_font_section, L"国Ag", &thSection);
+    MeasureText(hdc, g_font_name, L"国Ag", &thName);
 
-    const int lbl_gap = S(6);
-    const int col_gap = S(14);
-    const int edit_min = Max2(MeasureText(hdc, font, L"86400", nullptr) + S(20), S(60));
+    L.margin = S(compact ? 16 : 24);
+    L.field_h = S(compact ? 28 : 29);
+    // 圆角为 12px、描边 1.5px：内嵌 5px 才能让子 EDIT 的方角完全
+    // 落在圆角内，不会在左上角盖掉一小段描边（看起来像白色缺口）。
+    L.field_inset = S(5);
+    L.edit_h = L.field_h - L.field_inset * 2;
+    L.bottom_pad = S(compact ? 12 : 16);
 
-    // ---- 左卡片：列表最小宽 与 两个并排按钮 取较宽者 ----
-    // 列表行文字比正文大两档，且左边要让出复选框（40px）：按当前设备名实测宽度，
-    // 避免默认名（如 MCHOSE K5 Ultra）被截断；自定义超长名仍由 DT_END_ELLIPSIS 兜底
-    int list_min_w = Max2(MeasureText(hdc, font, L"外设电量显示", nullptr) + S(30), S(146));
-    {
-        const TextConfig tc = PluginConfig::Instance().Text();
-        HFONT list_font = g_list_font ? g_list_font : font;
-        for (int i = 0; i < kDeviceCount; ++i)
-            list_min_w = Max2(list_min_w,
-                              MeasureText(hdc, list_font, tc.name[i].c_str(), nullptr) + S(40) + S(16));
-        list_min_w = Min2(list_min_w, S(260)); // 超长自定义名不把窗口撑得太宽
-    }
-    L.half_w = S(84);
-    const int btn_col_w = L.half_w * 2 + S(8);
-    L.left_content = Max2(list_min_w, btn_col_w);
-    L.left_w = L.left_content + L.pad * 2;
+    // 先算出底部全局布局行需要的宽度，必要时把窗口加宽。
+    const int g_cap_w = MeasureText(hdc, g_font_section, L"全局布局");
+    const int g_lbl_w = Max2(MeasureText(hdc, g_font_base, kLayoutFields[0].label),
+                             MeasureText(hdc, g_font_base, kLayoutFields[1].label));
+    const int g_ed_w = Max2(S(48), MeasureText(hdc, g_font_base, L"86400") + S(18));
+    const int g_tog_w0 = MeasureText(hdc, g_font_base, kShowSepLabel) + S(10) + S(36);
+    const int g_tog_w1 = MeasureText(hdc, g_font_base, kDblClickLabel) + S(10) + S(36);
+    const int g_reset_w = Max2(S(84), MeasureText(hdc, g_font_base, L"恢复默认") + S(20));
+    const int g_gap_cap = S(compact ? 10 : 14);
+    const int g_gap_field = S(compact ? 12 : 16);
+    const int g_gap_tog = S(compact ? 10 : 14);
+    const int g_gap_reset = S(compact ? 10 : 14);
+    const int bottom_need = L.bottom_pad + g_cap_w + g_gap_cap +
+                            (g_lbl_w + S(6) + g_ed_w) + g_gap_field +
+                            (g_lbl_w + S(6) + g_ed_w) + g_gap_field +
+                            g_tog_w0 + g_gap_tog + g_tog_w1 + g_gap_reset +
+                            g_reset_w + L.bottom_pad;
+    const int left_pad = S(compact ? 18 : 20);
+    int max_list_name = 0;
+    for (int i = 0; i < kDeviceCount; ++i)
+        max_list_name = Max2(max_list_name, MeasureText(hdc, g_font_list, kDefaultDeviceNames[i]));
+    // 34px 图标 + 间距 + 名字 + 右侧 36px Switch，再留一点余量
+    const int left_w = Max2(S(compact ? 240 : 270),
+                            max_list_name + S(113) + left_pad * 2);
+    L.w = Max2(S(compact ? 760 : 810), bottom_need + 2 * L.margin);
 
-    // ---- 右卡片：页签内各块的横向度量 ----
-    for (int i = 0; i < kNumFieldsCount; ++i)
-        L.num_lbl_w[i % 2] = Max2(L.num_lbl_w[i % 2], MeasureText(hdc, font, kNumFields[i].label, nullptr));
-    L.num_lbl_w[0] += S(8);
-    L.num_lbl_w[1] += S(8);
-    L.num_edit_w = Max2(MeasureText(hdc, font, L"100", nullptr) + S(20), S(52));
-    L.num_col_gap = col_gap;
-    const int num_w = L.num_lbl_w[0] + lbl_gap + L.num_edit_w + L.num_col_gap +
-                      L.num_lbl_w[1] + lbl_gap + L.num_edit_w;
+    // 标题栏已经显示“外设电量显示”，窗口内不再重复做一块品牌头图。
+    const int cards_top = L.margin;
 
-    L.color_lbl_w = Max2(MeasureText(hdc, font, kColorHeads[0], nullptr),
-                         MeasureText(hdc, font, kColorHeads[1], nullptr)) + S(8);
-    const int chip_min = Max2(MeasureText(hdc, font, L"FFFFFF", nullptr) + S(16), S(66));
-    const int chip_gap = S(8);
-    const int color_w = L.color_lbl_w + lbl_gap + 3 * chip_min + 2 * chip_gap;
-
-    int ref_lbl = 0;
-    for (int i = 0; i < kRefFieldsCount; ++i)
-        ref_lbl = Max2(ref_lbl, MeasureText(hdc, font, kRefFields[i].label, nullptr));
-    L.ref_lbl_w = ref_lbl + S(8);
-    L.ref_edit_w = edit_min;
-    L.ref_col_gap = col_gap;
-    const int ref_w = 2 * (L.ref_lbl_w + lbl_gap + L.ref_edit_w) + L.ref_col_gap;
-
-    L.pct_w = MeasureText(hdc, font, kShowPctLabel, nullptr) + S(28);
-    L.noread_lbl_w = MeasureText(hdc, font, kNoReadLabel, nullptr) + S(8);
-    L.noread_edit_w = Max2(MeasureText(hdc, font, L"--", nullptr) + S(20), S(56));
-    const int bottom_w = L.pct_w + S(18) + L.noread_lbl_w + lbl_gap + L.noread_edit_w;
-
-    // 底部全局布局行的宽度先算出来：它可能比上方两张卡片更宽，
-    // 此时窗口按它加宽，右卡片同步拉伸填满，避免右侧留出一截空白、整体看起来没居中。
-    L.g_cap_w = MeasureText(hdc, font, L"全局布局", nullptr) + S(4);
-    L.g_lbl_w = Max2(MeasureText(hdc, font, kLayoutFields[0].label, nullptr),
-                     MeasureText(hdc, font, kLayoutFields[1].label, nullptr)) + S(8);
-    L.g_ed_w = Max2(MeasureText(hdc, font, L"60", nullptr) + S(24), S(54));
-    L.g_cap_x = L.margin + L.pad;
-    L.g_sep_x = L.g_cap_x + L.g_cap_w + S(12); // 「全局布局」是分组标签，用竖线与参数隔开
-    L.g_lbl_x[0] = L.g_sep_x + S(12);
-    L.g_ed_x[0] = L.g_lbl_x[0] + L.g_lbl_w + lbl_gap;
-    L.g_lbl_x[1] = L.g_ed_x[0] + L.g_ed_w + S(18);
-    L.g_ed_x[1] = L.g_lbl_x[1] + L.g_lbl_w + lbl_gap;
-    L.g_chk_x = L.g_ed_x[1] + L.g_ed_w + S(24);
-    L.g_chk_w = MeasureText(hdc, font, kShowSepLabel, nullptr) + S(24);
-    L.g_chk2_x = L.g_chk_x + L.g_chk_w + S(16);
-    L.g_chk2_w = MeasureText(hdc, font, kDblClickLabel, nullptr) + S(24);
-    // 全局布局行本身需要的最小窗口宽度（两侧各留 margin，右侧再多留一点，
-    // 与左侧「全局布局」标签的内边距视觉对齐，末项不贴卡片圆角）
-    const int global_need_w = L.g_chk2_x + L.g_chk2_w + L.margin + S(10);
-
-    int content_w = Max2(num_w, color_w);
-    content_w = Max2(content_w, ref_w);
-    content_w = Max2(content_w, bottom_w);
-    content_w = Max2(content_w, S(296)); // 页签与标题至少留出这个宽度，避免挤成一条
-
-    // ---- 横向定位：左卡片靠左，右卡片占满剩余宽度 ----
+    // 左右卡片
+    L.left_w = left_w;
     L.left_x = L.margin;
-    L.left_y = L.margin;
-    L.right_x = L.left_x + L.left_w + L.card_gap;
-    L.right_y = L.left_y;
+    L.left_y = cards_top;
+    L.left_pad = left_pad;
+    L.right_x = L.left_x + L.left_w + S(compact ? 12 : 16);
+    L.right_y = cards_top;
+    L.right_w = L.w - L.margin - L.right_x;
+    L.right_pad = S(compact ? 20 : 24);
+    L.content_x = L.right_x + L.right_pad;
+    L.content_w = L.right_w - L.right_pad * 2;
 
-    // 卡片区至少容纳页签内容；若全局布局行更宽，就把多出来的宽度补给右卡片
-    const int cards_w = L.right_x + content_w + L.pad * 2 + L.margin;
-    L.w = Max2(cards_w, global_need_w);
-    const int extra_w = L.w - cards_w; // ≥ 0
-    content_w += extra_w;              // 右卡片拉伸到与窗口右侧对齐
-    L.right_w = content_w + L.pad * 2;
-    L.tab_w = content_w / 2;
-
-    // 配色 chip 按内容宽三等分（至少容得下 6 位十六进制）
-    L.chip_w = Max2(chip_min, (content_w - L.color_lbl_w - lbl_gap - 2 * chip_gap) / 3);
-    L.chip_off[0] = L.color_lbl_w + lbl_gap;
-    L.chip_off[1] = L.chip_off[0] + L.chip_w + chip_gap;
-    L.chip_off[2] = L.chip_off[1] + L.chip_w + chip_gap;
-
-    // ---- 纵向：详情卡片（绝对坐标，便于创建控件时直接用）----
-    const int name_h = Max2(text_h + S(12), S(26));
-    L.name_y = L.right_y + L.pad;
-    L.name_btn_w = Max2(MeasureText(hdc, font, L"重命名", nullptr) + S(30), S(72));
-    L.name_btn_x = L.right_x + L.right_w - L.pad - L.name_btn_w;
-    // 改名中按钮换成「确认 / 取消」并排，右边缘与「重命名」对齐
-    L.name_act_w = Max2(Max2(MeasureText(hdc, font, L"确认", nullptr),
-                             MeasureText(hdc, font, L"取消", nullptr)) + S(24), S(60));
+    // 右侧头部：设备名 / 类别标签 / 重命名
+    L.name_x = L.content_x;
+    L.name_y = L.right_y + L.right_pad;
+    const int title_field_h = S(compact ? 33 : 34);
+    L.name_h = Max2(thName + S(4), title_field_h + S(6));
+    L.rename_h = Max2(S(28), thBase + S(14));
+    L.rename_w = Max2(S(68), MeasureText(hdc, g_font_base, L"重命名") + S(24));
+    L.rename_x = L.right_x + L.right_w - L.right_pad - L.rename_w;
+    L.rename_y = L.name_y + (L.name_h - L.rename_h) / 2;
+    L.name_act_w = Max2(Max2(MeasureText(hdc, g_font_base, L"确认"),
+                             MeasureText(hdc, g_font_base, L"取消")) + S(20), S(56));
     const int act_gap = S(6);
     const int pair_w = L.name_act_w * 2 + act_gap;
-    L.name_reserve_w = Max2(L.name_btn_w, pair_w);
-    L.name_ok_x = L.right_x + L.right_w - L.pad - pair_w;
+    L.name_ok_x = L.right_x + L.right_w - L.right_pad - pair_w;
     L.name_cancel_x = L.name_ok_x + L.name_act_w + act_gap;
-    L.name_btn_y = L.name_y + (name_h - L.field_h) / 2;
-    L.tab_y = L.name_y + name_h + S(10);
-    L.body_y = L.tab_y + L.tab_h + S(12);
+    L.name_field_x = L.name_x;
+    L.name_field_y = L.name_y + (L.name_h - title_field_h) / 2;
+    L.name_field_w = L.name_ok_x - S(10) - L.name_field_x;
+    L.name_field_h = title_field_h;
+    L.name_edit_x = L.name_field_x + L.field_inset;
+    L.name_edit_y = L.name_field_y + L.field_inset;
+    L.name_edit_w = L.name_field_w - L.field_inset * 2;
+    L.name_edit_h = title_field_h - L.field_inset * 2;
 
-    // 外观页签：数值 2×2 → 「电量配色」→ 表头 → 两行色块 → 底部开关
-    L.cap_color_y = L.body_y + 2 * L.field_step + S(10);
-    L.color_head_y = L.cap_color_y + S(22);
-    L.color_row_y = L.color_head_y + S(22);
-    L.pct_y = L.color_row_y + 2 * L.field_step + S(8);
-    const int app_btm = L.pct_y + L.field_h;
+    // 分段页签
+    L.tab_x = L.content_x;
+    L.tab_y = L.name_y + L.name_h + S(compact ? 10 : 12);
+    L.tab_w = S(compact ? 196 : 216);
+    L.tab_h = S(compact ? 32 : 34);
+    L.tab_inset = S(3);
+    L.tab_btn_y = L.tab_y + L.tab_inset;
+    L.tab_btn_h = L.tab_h - L.tab_inset * 2;
+    L.tab_btn_w = (L.tab_w - L.tab_inset * 2) / 2;
+    L.tab_btn_x[0] = L.tab_x + L.tab_inset;
+    L.tab_btn_x[1] = L.tab_btn_x[0] + L.tab_btn_w;
+    L.body_y = L.tab_y + L.tab_h + S(compact ? 12 : 16);
 
-    // 刷新页签：按项数最多的设备留位（键鼠各 5 项 → 3 行），下面一段说明
+    const int card_pad = S(compact ? 8 : 10);
+    const int col_gap = S(compact ? 10 : 14);
+    const int row_gap = S(compact ? 6 : 8);
+    const int lbl_gap = S(4);
+    const int sec_gap = S(compact ? 8 : 12);
+
+    // ---- 外观页：阈值/尺寸 ----
+    int y = L.body_y;
+    L.sec1_title_y = y;
+    y += thSection + S(6);
+    L.sec1_card_y = y;
+    // 阈值/尺寸只需要放两三位数字，不让输入框横向铺满半张卡片。
+    L.num_field_w = Min2((L.content_w - card_pad * 2 - col_gap) / 2, S(150));
+    L.num_col_x[0] = L.content_x + card_pad;
+    L.num_col_x[1] = L.num_col_x[0] + L.num_field_w + col_gap;
+    L.num_lbl_y[0] = y + card_pad;
+    L.num_field_y[0] = L.num_lbl_y[0] + thSmall + lbl_gap;
+    L.num_lbl_y[1] = L.num_field_y[0] + L.field_h + row_gap;
+    L.num_field_y[1] = L.num_lbl_y[1] + thSmall + lbl_gap;
+    L.sec1_card_h = L.num_field_y[1] + L.field_h + card_pad - L.sec1_card_y;
+    y = L.sec1_card_y + L.sec1_card_h + sec_gap;
+
+    // ---- 外观页：电量配色 ----
+    L.sec2_title_y = y;
+    y += thSection + S(6);
+    L.sec2_card_y = y;
+    L.color_lbl_x = L.content_x + card_pad;
+    L.color_lbl_w = Max2(MeasureText(hdc, g_font_small, kColorHeads[0]),
+                         MeasureText(hdc, g_font_small, kColorHeads[1])) + S(8);
+    const int chip_gap = S(compact ? 6 : 8);
+    const int chip_area = L.content_w - card_pad * 2 - L.color_lbl_w - S(8);
+    L.color_chip_w = (chip_area - chip_gap * 2) / 3;
+    L.color_chip_h = S(compact ? 24 : 28);
+    L.color_chip_gap = chip_gap;
+    L.color_chip_x[0] = L.color_lbl_x + L.color_lbl_w + S(8);
+    L.color_chip_x[1] = L.color_chip_x[0] + L.color_chip_w + chip_gap;
+    L.color_chip_x[2] = L.color_chip_x[1] + L.color_chip_w + chip_gap;
+    L.color_head_y = y + card_pad;
+    const int color_head_h = thSmall + S(2);
+    L.color_row_y[0] = L.color_head_y + color_head_h + S(2);
+    L.color_row_y[1] = L.color_row_y[0] + L.color_chip_h + S(compact ? 6 : 8);
+    L.sec2_card_h = L.color_row_y[1] + L.color_chip_h + card_pad - L.sec2_card_y;
+    y = L.sec2_card_y + L.sec2_card_h + S(compact ? 10 : 12);
+
+    // ---- 外观页底部：显示百分号 / 无数据时显示 / 设备恢复默认，三栏均分 ----
+    L.showpct_w = MeasureText(hdc, g_font_base, kShowPctLabel) + S(10) + S(36);
+    L.showpct_h = L.field_h;
+    L.bottom_row_y = y;
+    L.bottom_row_h = Max2(L.field_h, Max2(S(28), thBase + S(14)));
+    const int bottom_col_w = L.content_w / 3;
+    L.showpct_x = L.content_x + (bottom_col_w - L.showpct_w) / 2;
+    L.showpct_y = y + (L.bottom_row_h - L.showpct_h) / 2;
+    const int noread_lbl_w = MeasureText(hdc, g_font_base, kNoReadLabel);
+    L.noread_field_w = Max2(S(66), MeasureText(hdc, g_font_base, L"--") + S(30));
+    L.noread_field_w = Min2(L.noread_field_w, Max2(S(40), bottom_col_w - noread_lbl_w - S(8)));
+    L.noread_field_h = L.field_h;
+    const int no_read_group_w = noread_lbl_w + S(8) + L.noread_field_w;
+    const int no_read_group_x =
+        L.content_x + bottom_col_w + (bottom_col_w - no_read_group_w) / 2;
+    L.noread_lbl_x = no_read_group_x;
+    L.noread_field_x = no_read_group_x + noread_lbl_w + S(8);
+    L.noread_field_y = y + (L.bottom_row_h - L.noread_field_h) / 2;
+    L.devreset_w = Max2(S(88), MeasureText(hdc, g_font_base, L"设备恢复默认") + S(24));
+    L.devreset_h = Max2(S(28), thBase + S(14));
+    L.devreset_x = L.content_x + bottom_col_w * 2 + (bottom_col_w - L.devreset_w) / 2;
+    L.devreset_y = y + (L.bottom_row_h - L.devreset_h) / 2;
+    y += L.bottom_row_h;
+    const int appearance_end = y + L.right_pad;
+
+    // ---- 刷新策略页 ----
+    int ry = L.body_y;
+    L.ref_title_y = ry;
+    L.ref_sub_y = ry + thSection + S(2);
+    ry = L.ref_sub_y + thSmall + S(8);
+    L.ref_card_y = ry;
+    L.ref_field_w = (L.content_w - card_pad * 2 - col_gap) / 2;
+    L.ref_x[0] = L.content_x + card_pad;
+    L.ref_x[1] = L.ref_x[0] + L.ref_field_w + col_gap;
     int max_rows = 1;
     for (int d = 0; d < kDeviceCount; ++d)
     {
@@ -412,226 +677,300 @@ void ComputeLayoutPass(HWND hDlg, HFONT font, bool compact)
                 ++n;
         max_rows = Max2(max_rows, (n + 1) / 2);
     }
-    // 刷新页签与外观页签都从同一条基线开始，切页签时第一行不会跳位置
-    L.ref_y0 = L.body_y;
-    const int ref_btm = L.ref_y0 + max_rows * L.field_step;
+    L.ref_rows = max_rows;
+    const int ref_row_gap = S(compact ? 8 : 10);
+    const int ref_row_h = thSmall + lbl_gap + L.field_h;
+    for (int r = 0; r < max_rows; ++r)
+    {
+        L.ref_lbl_y[r] = ry + card_pad + r * (ref_row_h + ref_row_gap);
+        L.ref_field_y[r] = L.ref_lbl_y[r] + thSmall + lbl_gap;
+    }
+    L.ref_card_h = L.ref_lbl_y[max_rows - 1] + ref_row_h + card_pad - ry;
+    // 说明卡片（按最大行数计算占位，实际按当前设备行数动态定位）
+    L.ref_callout_pad = S(compact ? 10 : 12);
+    L.ref_callout_icon = S(22);
+    L.ref_callout_text_x = L.ref_callout_pad + L.ref_callout_icon + S(10);
+    L.ref_callout_text_w = L.content_w - L.ref_callout_text_x - L.ref_callout_pad;
+    L.ref_callout_title_h = thSection + S(2);
+    L.ref_callout_body_h = MeasureWrappedHeight(hdc, g_font_small, L.ref_callout_text_w, kRefCalloutBody);
+    L.ref_callout_h = L.ref_callout_pad + L.ref_callout_title_h + S(2) +
+                      L.ref_callout_body_h + L.ref_callout_pad;
+    L.ref_callout_y = L.ref_card_y + L.ref_card_h + S(14);
+    const int refresh_end = L.ref_callout_y + L.ref_callout_h + L.right_pad;
 
-    L.body_btm = Max2(app_btm, ref_btm);
-    L.right_h = L.body_btm + L.pad;
+    L.right_h = Max2(appearance_end, refresh_end) - L.right_y;
 
-    // ---- 纵向：左侧设备卡片（与右侧等高，列表吃掉多余高度）----
-    const int cap_h = text_h + S(10);
-    const int hint_h = S(38);
-    const int fixed_h = L.pad + cap_h + S(8) + S(12) + L.btn_h + S(10) + hint_h + L.pad;
-    const int row_min = Max2(text_h + S(16), S(30));
-    L.list_h = Max2(L.right_h - fixed_h, kDeviceCount * row_min);
-    L.row_h = L.list_h / kDeviceCount; // 4 行均分，填满列表区，不留半截空白
-    L.left_h = fixed_h + L.list_h;
-    L.right_h = Max2(L.right_h, L.left_h);
+    // ---- 左侧设备列表 ----
+    L.left_h = L.right_h;
+    L.left_title_y = L.left_y + L.left_pad;
+    L.left_sub_y = L.left_title_y + thSection + S(3);
+    L.list_x = L.left_x + L.left_pad;
+    L.list_y = L.left_sub_y + thSmall + S(compact ? 10 : 12);
+    L.list_w = L.left_w - L.left_pad * 2;
+    L.reorder_h = Max2(S(28), thBase + S(14));
+    L.reorder_gap = S(8);
+    L.reorder_w = (L.list_w - L.reorder_gap) / 2;
+    L.hint_h = thSmall * 2 + S(2);
+    L.hint_y = L.left_y + L.left_h - L.left_pad - L.hint_h;
+    L.reorder_y = L.hint_y - S(10) - L.reorder_h;
+    L.list_h = L.reorder_y - S(10) - L.list_y;
+    L.row_h = L.list_h / kDeviceCount;
 
-    L.left_cap_y = L.left_y + L.pad;
-    L.list_x = L.left_x + L.pad;
-    L.list_y = L.left_cap_y + cap_h + S(8);
-    L.list_w = L.left_content;
-    L.updown_y = L.list_y + L.list_h + S(12);
-    L.hint_y = L.updown_y + L.btn_h + S(10);
-    L.hint_x = L.list_x;
-    L.hint_w = L.left_content;
+    // ---- 底部全局布局 ----
+    L.bottom_y = L.right_y + L.right_h + S(compact ? 12 : 14);
+    L.bottom_x = L.margin;
+    L.bottom_w = L.w - L.margin * 2;
+    L.bottom_h = L.field_h + S(compact ? 16 : 20);
+    L.g_field_h = L.field_h;
+    L.g_field_y = L.bottom_y + (L.bottom_h - L.field_h) / 2;
+    L.g_cap_x = L.bottom_x + L.bottom_pad;
+    L.g_cap_y = L.bottom_y + (L.bottom_h - thSection) / 2;
+    L.g_cap_w = g_cap_w;
+    L.g_lbl_w = g_lbl_w;
+    L.g_ed_w = g_ed_w;
+    int gx = L.g_cap_x + g_cap_w + g_gap_cap;
+    for (int i = 0; i < kLayoutFieldsCount; ++i)
+    {
+        L.g_lbl_x[i] = gx;
+        L.g_ed_x[i] = gx + g_lbl_w + S(6);
+        gx = L.g_ed_x[i] + g_ed_w + g_gap_field;
+    }
+    L.g_tog_w[0] = g_tog_w0;
+    L.g_tog_w[1] = g_tog_w1;
+    L.g_tog_x[0] = gx;
+    gx += g_tog_w0 + g_gap_tog;
+    L.g_tog_x[1] = gx;
+    L.g_tog_h = Max2(L.field_h, S(24));
+    L.g_tog_y = L.bottom_y + (L.bottom_h - L.g_tog_h) / 2;
+    L.g_reset_w = g_reset_w;
+    L.g_reset_h = Max2(S(28), thBase + S(14));
+    L.g_reset_x = L.bottom_x + L.bottom_w - L.bottom_pad - L.g_reset_w;
+    L.g_reset_y = L.bottom_y + (L.bottom_h - L.g_reset_h) / 2;
 
-    // ---- 底部：全局布局一行 + 按钮行 ----
-    L.global_y = L.left_y + L.left_h + S(12);
-    L.global_h = L.field_h + S(16);
-    L.bottom_y = L.global_y + L.global_h + S(12);
-    L.h = L.bottom_y + L.btn_h + L.margin;
+    // ---- 底部按钮 ----
+    L.btn_h = Max2(S(compact ? 32 : 34), thBase + S(16));
+    L.btn_y = L.bottom_y + L.bottom_h + S(compact ? 12 : 14);
+    const int btn_gap = S(8);
+    L.btn_ok_w = Max2(S(compact ? 76 : 84), MeasureText(hdc, g_font_base, L"确定") + S(32));
+    L.btn_apply_w = Max2(S(68), MeasureText(hdc, g_font_base, L"应用") + S(28));
+    L.btn_cancel_w = Max2(S(68), MeasureText(hdc, g_font_base, L"取消") + S(28));
+    L.btn_ok_x = L.w - L.margin - L.btn_ok_w;
+    L.btn_cancel_x = L.btn_ok_x - btn_gap - L.btn_cancel_w;
+    L.btn_apply_x = L.btn_cancel_x - btn_gap - L.btn_apply_w;
+    L.h = L.btn_y + L.btn_h + S(compact ? 16 : 20);
 
     ReleaseDC(hDlg, hdc);
 }
 
-// 先按正常行距算一遍；整窗高度超过屏幕工作区时改用紧凑行距重算，
-// 免得高 DPI / 小屏上底部按钮被裁到屏幕外。
-void ComputeLayout(HWND hDlg, HFONT font)
+void ComputeLayout(HWND hDlg)
 {
-    ComputeLayoutPass(hDlg, font, false);
-
+    ComputeLayoutPass(hDlg, false);
     RECT wa{};
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0))
         return;
     RECT wnd{ 0, 0, g_lay.w, g_lay.h };
-    AdjustWindowRectEx(&wnd, WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, FALSE, 0);
+    AdjustWindowRectEx(&wnd, kDlgStyle, FALSE, 0);
     if (wnd.bottom - wnd.top > wa.bottom - wa.top - S(8))
-        ComputeLayoutPass(hDlg, font, true);
+        ComputeLayoutPass(hDlg, true);
 }
 
-WNDPROC g_origBtnProc = nullptr;  // BUTTON 原窗口过程（子类化用）
-HWND g_hover_btn = nullptr;       // 当前悬停的按钮（自绘悬停态）
-
-// 勾选状态变化后刷新「全部取消勾选」提示的显隐
-static void UpdateDeviceWarning(HWND hDlg)
+int RefRowsForDev(int dev)
 {
-    HWND warn = GetDlgItem(hDlg, IDC_DEVWARN);
-    if (!warn)
-        return;
+    int n = 0;
+    for (int i = 0; i < kRefFieldsCount; ++i)
+        if (kRefFields[i].dev == dev)
+            ++n;
+    return Max2(1, (n + 1) / 2);
+}
+
+int RefCardHeightForRows(int rows)
+{
+    const int top_pad = g_lay.ref_lbl_y[0] - g_lay.ref_card_y;
+    return g_lay.ref_field_y[rows - 1] + g_lay.field_h + top_pad - g_lay.ref_card_y;
+}
+
+// ---- 背景、卡片、文字绘制 ----
+
+void PaintAll(HWND hDlg, HDC dc, int w, int h)
+{
     Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+    if (!self || !g_font_base || g_cur_dev < 0 || g_cur_dev >= kDeviceCount)
+        return;
+    const DlgLayout& L = g_lay;
+    const int ref_rows_cur = RefRowsForDev(g_cur_dev);
+    const int ref_card_h_cur = RefCardHeightForRows(ref_rows_cur);
+    const int ref_callout_y_cur = L.ref_card_y + ref_card_h_cur + S(14);
+
+    if (GdiplusToken())
+    {
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+        Gdiplus::LinearGradientBrush bg(Gdiplus::RectF(0, 0, (float)w, (float)h),
+                                        Gp(RGB(235, 244, 255)), Gp(RGB(249, 251, 255)), 35.0f);
+        g.FillRectangle(&bg, 0, 0, w, h);
+        Gdiplus::SolidBrush blob1(Gdiplus::Color(70, 191, 219, 254));
+        g.FillEllipse(&blob1, (float)w - S(230), (float)-S(140), (float)S(360), (float)S(360));
+        Gdiplus::SolidBrush blob2(Gdiplus::Color(55, 221, 214, 254));
+        g.FillEllipse(&blob2, (float)-S(150), (float)h - S(170), (float)S(340), (float)S(340));
+
+        DrawCard(g, L.left_x, L.left_y, L.left_w, L.left_h, S(16), true);
+        DrawCard(g, L.right_x, L.right_y, L.right_w, L.right_h, S(16), true);
+        DrawCard(g, L.bottom_x, L.bottom_y, L.bottom_w, L.bottom_h, S(14), true);
+
+        if (g_cur_tab == 0)
+        {
+            DrawSubCard(g, L.content_x, L.sec1_card_y, L.content_w, L.sec1_card_h, S(12));
+            DrawSubCard(g, L.content_x, L.sec2_card_y, L.content_w, L.sec2_card_h, S(12));
+        }
+        else
+        {
+            DrawSubCard(g, L.content_x, L.ref_card_y, L.content_w, ref_card_h_cur, S(12));
+            FillRoundRect(g, (float)L.content_x, (float)ref_callout_y_cur, (float)L.content_w,
+                          (float)L.ref_callout_h, (float)S(12), Gp(RGB(241, 247, 255)));
+            Gdiplus::Pen infoPen(Gp(RGB(216, 230, 250)), 1.0f);
+            StrokeRoundRect(g, (float)L.content_x + 0.5f, (float)ref_callout_y_cur + 0.5f,
+                            (float)L.content_w - 1.0f, (float)L.ref_callout_h - 1.0f,
+                            (float)S(12), infoPen);
+        }
+
+    }
+
+    // 左侧标题与提示
+    DrawTextIn(dc, g_font_section, kInk, L.list_x, L.left_title_y, L.list_w, S(24),
+               L"设备", DT_LEFT | DT_TOP | DT_SINGLELINE);
+    DrawTextIn(dc, g_font_small, kMuted, L.list_x, L.left_sub_y, L.list_w, S(20),
+               L"勾选后显示在任务栏", DT_LEFT | DT_TOP | DT_SINGLELINE);
+
     bool any = false;
-    for (int d = 0; d < kDeviceCount && !any; ++d)
-        any = self && self->DlgShowFor(d);
-    ShowWindow(warn, (any || g_name_edit) ? SW_HIDE : SW_SHOWNA);
-    // 隐藏时静态控件不会自己擦除，就地重绘这块背景（擦除走 WM_ERASEBKGND，会连白色卡片一起重画）
-    const RECT rc{ g_lay.hint_x, g_lay.hint_y,
-                   g_lay.hint_x + g_lay.hint_w, g_lay.hint_y + S(38) };
-    InvalidateRect(hDlg, &rc, TRUE);
-}
+    for (int d = 0; d < kDeviceCount; ++d)
+        any = any || self->DlgShowFor(d);
+    DrawTextIn(dc, g_font_small, any ? kMuted : kWarm, L.list_x, L.hint_y, L.list_w, L.hint_h,
+               any ? L"选择设备后在右侧编辑"
+                   : L"全部未勾选，任务栏只显示占位项",
+               DT_LEFT | DT_TOP | DT_WORDBREAK);
 
-// 改名进行中：标题行右侧的「重命名」按钮换成「确认 / 取消」，结束（提交 / 放弃）后还原。
-static void SetRenameChrome(HWND hDlg, bool on)
-{
-    if (on)
-        ShowWindow(GetDlgItem(hDlg, IDC_DEVWARN), SW_HIDE);
-    ShowWindow(GetDlgItem(hDlg, IDC_RENAME), on ? SW_HIDE : SW_SHOWNA);
-    ShowWindow(GetDlgItem(hDlg, IDC_RENAME_OK), on ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(GetDlgItem(hDlg, IDC_RENAME_CANCEL), on ? SW_SHOWNA : SW_HIDE);
-    if (!on)
-        UpdateDeviceWarning(hDlg);
-    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME), nullptr, TRUE);
-    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME_OK), nullptr, TRUE);
-    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME_CANCEL), nullptr, TRUE);
-}
-
-// 按当前顺序重建列表，并选中指定设备（-1 则保留首行）
-static void RebuildDevList(HWND hDlg, int selectDev)
-{
-    Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
-    HWND hList = GetDlgItem(hDlg, IDC_DEVLIST);
-    if (!self || !hList)
-        return;
-    SendMessageW(hList, LB_RESETCONTENT, 0, 0);
-    int sel = 0;
-    for (int row = 0; row < kDeviceCount; ++row)
+    // 右侧设备标题、类别、重命名框
+    const bool renaming = (g_name_edit != nullptr);
+    if (!renaming)
     {
-        const int dev = self->DlgOrderAt(row);
-        SendMessageW(hList, LB_ADDSTRING, 0, (LPARAM)g_dlg_names[dev].c_str());
-        SendMessageW(hList, LB_SETITEMDATA, row, dev);
-        if (dev == selectDev)
-            sel = row;
+        const wchar_t* name = g_dlg_names[g_cur_dev].c_str();
+        const int maxNameW = L.rename_x - S(10) - L.name_x;
+        const int nameW = Min2(MeasureText(dc, g_font_name, name), maxNameW);
+        DrawTextIn(dc, g_font_name, kInk, L.name_x, L.name_y, maxNameW, L.name_h, name,
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        const wchar_t* kind = kDeviceKind[g_cur_dev];
+        const int tagW = MeasureText(dc, g_font_small, kind) + S(16);
+        const int tagH = S(24);
+        const int tagX = L.name_x + nameW + S(10);
+        if (tagX + tagW <= L.rename_x - S(8))
+            DrawTag(dc, tagX, L.name_y + (L.name_h - tagH) / 2, tagW, tagH, kind);
     }
-    SendMessageW(hList, LB_SETCURSEL, sel, 0);
-    EnableWindow(GetDlgItem(hDlg, IDC_UP), sel > 0);
-    EnableWindow(GetDlgItem(hDlg, IDC_DOWN), sel < kDeviceCount - 1);
-    UpdateDeviceWarning(hDlg);
-}
-
-static int SelectedDev(HWND hDlg)
-{
-    HWND hList = GetDlgItem(hDlg, IDC_DEVLIST);
-    if (!hList)
-        return -1;
-    const int sel = (int)SendMessageW(hList, LB_GETCURSEL, 0, 0);
-    if (sel == LB_ERR)
-        return -1;
-    return (int)SendMessageW(hList, LB_GETITEMDATA, sel, 0);
-}
-
-// 就地改名结束：keep=true 提交（空名 / 超长按边界处理），否则放弃
-static void EndRename(HWND hDlg, bool keep)
-{
-    if (!g_name_edit)
-        return;
-    HWND e = g_name_edit;
-    const int dev = g_rename_dev;
-    g_name_edit = nullptr;
-    g_rename_dev = -1;
-    if (keep && dev >= 0)
+    else
     {
-        wchar_t buf[128]{};
-        GetWindowTextW(e, buf, 128);
-        std::wstring v(buf);
-        size_t b = 0, n = v.size();
-        while (b < n && (v[b] == L' ' || v[b] == L'\t'))
-            ++b;
-        while (n > b && (v[n - 1] == L' ' || v[n - 1] == L'\t'))
-            --n;
-        v = v.substr(b, n - b);
-        if (v.size() > kDevNameMax)
-            v.resize(kDevNameMax);
-        if (!v.empty())
-            g_dlg_names[dev] = v;
-        // 详情卡标题与设备名同源，改名后立即同步
-        if (dev == g_cur_dev)
-            UpdateDetailHeader(hDlg);
-    }
-    DestroyWindow(e);
-    if (HWND title = GetDlgItem(hDlg, IDC_DETAIL_NAME))
-        ShowWindow(title, SW_SHOW);
-    SetRenameChrome(hDlg, false);
-
-    HWND hList = GetDlgItem(hDlg, IDC_DEVLIST);
-    if (hList)
-    {
-        // 列表行文字与标题同源：重建列表让它跟着变，并保持原选中行
-        RebuildDevList(hDlg, dev >= 0 ? dev : SelectedDev(hDlg));
-        InvalidateRect(hList, nullptr, TRUE);
-        SetFocus(hList);
-    }
-}
-
-// 重命名：输入框直接盖在详情卡标题上，「重命名」按钮换成「确认 / 取消」，
-// 只由这两个按钮提交 / 放弃；回车与 Esc 不参与改名
-static void BeginRename(HWND hDlg)
-{
-    if (g_name_edit)
-        return;
-    if (g_cur_dev < 0 || g_cur_dev >= kDeviceCount)
-        return;
-    HWND title = GetDlgItem(hDlg, IDC_DETAIL_NAME);
-    if (!title)
-        return;
-
-    RECT rc{};
-    GetWindowRect(title, &rc);
-    MapWindowPoints(nullptr, hDlg, (POINT*)&rc, 2);
-
-    g_rename_dev = g_cur_dev;
-    g_name_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", g_dlg_names[g_cur_dev].c_str(),
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                  rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, hDlg,
-                                  (HMENU)(UINT_PTR)IDC_DEVNAME, GetModuleHandleW(nullptr), nullptr);
-    if (!g_name_edit)
-    {
-        g_rename_dev = -1;
-        return;
+        DrawFieldBox(dc, L.name_field_x, L.name_field_y, L.name_field_w, L.name_field_h, true);
     }
 
-    HFONT f = g_name_font ? g_name_font : (HFONT)SendMessageW(hDlg, WM_GETFONT, 0, 0);
-    SendMessageW(g_name_edit, WM_SETFONT, (WPARAM)f, TRUE);
-    SendMessageW(g_name_edit, EM_SETLIMITTEXT, (WPARAM)kDevNameMax, 0);
-    SendMessageW(g_name_edit, EM_SETSEL, 0, -1);
+    // 当前焦点输入框的圆角外框
+    HWND focus = GetFocus();
+    auto fieldFocused = [&](UINT id) { return GetDlgItem(hDlg, id) == focus; };
 
-    ShowWindow(title, SW_HIDE); // 标题让位给输入框，避免两层文字叠在一起
-    SetRenameChrome(hDlg, true);
-    SetFocus(g_name_edit);
+    if (g_cur_tab == 0)
+    {
+        DrawTextIn(dc, g_font_section, kInk2, L.content_x, L.sec1_title_y, L.content_w, S(24),
+                   L"阈值与尺寸", DT_LEFT | DT_TOP | DT_SINGLELINE);
+
+        for (int i = 0; i < kNumFieldsCount; ++i)
+        {
+            const int col = i % 2, row = i / 2;
+            DrawTextIn(dc, g_font_small, kMuted, L.num_col_x[col], L.num_lbl_y[row],
+                       L.num_field_w, S(20), kNumFields[i].label,
+                       DT_LEFT | DT_TOP | DT_SINGLELINE);
+            DrawFieldBox(dc, L.num_col_x[col], L.num_field_y[row], L.num_field_w, L.field_h,
+                         fieldFocused(IDC_NUM0 + g_cur_dev * kNumFieldsCount + i));
+        }
+
+        DrawTextIn(dc, g_font_section, kInk2, L.content_x, L.sec2_title_y, L.content_w, S(24),
+                   L"电量配色", DT_LEFT | DT_TOP | DT_SINGLELINE);
+        const int hintW = MeasureText(dc, g_font_small, L"点击色块修改");
+        DrawTextIn(dc, g_font_small, kMuted, L.content_x + L.content_w - hintW, L.sec2_title_y,
+                   hintW, S(24), L"点击色块修改", DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+        for (int k = 0; k < kColorRowsCount; ++k)
+            DrawTextIn(dc, g_font_small, kMuted, L.color_chip_x[k], L.color_head_y,
+                       L.color_chip_w, S(20), kColorRows[k],
+                       DT_CENTER | DT_TOP | DT_SINGLELINE);
+        for (int r = 0; r < 2; ++r)
+            DrawTextIn(dc, g_font_small, kInk2, L.color_lbl_x, L.color_row_y[r],
+                       L.color_lbl_w, L.color_chip_h, kColorHeads[r],
+                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        DrawTextIn(dc, g_font_base, kInk2, L.noread_lbl_x, L.bottom_row_y,
+                   L.noread_field_x - S(8) - L.noread_lbl_x, L.bottom_row_h, kNoReadLabel,
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawFieldBox(dc, L.noread_field_x, L.noread_field_y, L.noread_field_w, L.noread_field_h,
+                     fieldFocused(IDC_NOREAD0 + g_cur_dev));
+    }
+    else
+    {
+        DrawTextIn(dc, g_font_section, kInk2, L.content_x, L.ref_title_y, L.content_w, S(24),
+                   L"刷新参数", DT_LEFT | DT_TOP | DT_SINGLELINE);
+        DrawTextIn(dc, g_font_small, kMuted, L.content_x, L.ref_sub_y, L.content_w, S(20),
+                   L"仅作用于当前设备，单位为秒", DT_LEFT | DT_TOP | DT_SINGLELINE);
+
+        for (int i = 0; i < kRefFieldsCount; ++i)
+        {
+            if (kRefFields[i].dev != g_cur_dev)
+                continue;
+            int idx = 0;
+            for (int j = 0; j < i; ++j)
+                if (kRefFields[j].dev == g_cur_dev)
+                    ++idx;
+            const int col = idx % 2, row = idx / 2;
+            std::wstring label = std::wstring(kRefFields[i].label) + L"（秒）";
+            DrawTextIn(dc, g_font_small, kMuted, L.ref_x[col], L.ref_lbl_y[row],
+                       L.ref_field_w, S(20), label.c_str(),
+                       DT_LEFT | DT_TOP | DT_SINGLELINE);
+            DrawFieldBox(dc, L.ref_x[col], L.ref_field_y[row], L.ref_field_w, L.field_h,
+                         fieldFocused(IDC_REF0 + i));
+        }
+
+        const int info_x = L.content_x + L.ref_callout_pad;
+        const int info_top = ref_callout_y_cur + L.ref_callout_pad;
+        const int info_text_x = L.content_x + L.ref_callout_text_x;
+        const int icon_y = info_top + (L.ref_callout_title_h - L.ref_callout_icon) / 2;
+        if (GdiplusToken())
+        {
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            Gdiplus::SolidBrush ib(Gp(RGB(219, 234, 254)));
+            g.FillEllipse(&ib, (float)info_x, (float)icon_y, (float)L.ref_callout_icon,
+                          (float)L.ref_callout_icon);
+        }
+        DrawTextIn(dc, g_font_section, kAccentDark, info_x, icon_y, L.ref_callout_icon,
+                   L.ref_callout_icon, L"i", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextIn(dc, g_font_section, kAccentDark, info_text_x, info_top,
+                   L.ref_callout_text_w, L.ref_callout_title_h, kRefCalloutTitle,
+                   DT_LEFT | DT_TOP | DT_SINGLELINE);
+        DrawTextIn(dc, g_font_small, kInk2, info_text_x, info_top + L.ref_callout_title_h + S(2),
+                   L.ref_callout_text_w, L.ref_callout_body_h + S(2), kRefCalloutBody,
+                   DT_LEFT | DT_TOP | DT_WORDBREAK);
+    }
+
+    // 底部全局布局
+    DrawTextIn(dc, g_font_section, kInk, L.g_cap_x, L.bottom_y, L.g_cap_w, L.bottom_h,
+               L"全局布局", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    for (int i = 0; i < kLayoutFieldsCount; ++i)
+    {
+        DrawTextIn(dc, g_font_base, kInk2, L.g_lbl_x[i], L.bottom_y, L.g_lbl_w, L.bottom_h,
+                   kLayoutFields[i].label, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawFieldBox(dc, L.g_ed_x[i], L.g_field_y, L.g_ed_w, L.g_field_h,
+                     fieldFocused(IDC_LAY0 + i));
+    }
 }
 
-// 对话框底色画刷：分组框 / 标签的背景与 WM_ERASEBKGND 保持一致
-HBRUSH DlgBgBrush()
-{
-    static HBRUSH br = CreateSolidBrush(kDlgBg);
-    return br;
-}
-
-// 卡片内所有标签都用白底：擦除时父窗口已经把卡片画成白色，
-// 标签自身若有背景也必须同色，否则会出现灰块。
-HBRUSH WhiteBrush()
-{
-    static HBRUSH br = CreateSolidBrush(RGB(255, 255, 255));
-    return br;
-}
-
-// 页签悬停时的淡淡蓝底
-HBRUSH DlgHoverBrush()
-{
-    static HBRUSH br = CreateSolidBrush(RGB(243, 248, 255));
-    return br;
-}
+// ---- 颜色、配置读写 ----
 
 void SetIntText(HWND edit, int v)
 {
@@ -646,26 +985,30 @@ int SecFromMs(int ms)
     return s < 1 ? 1 : s;
 }
 
-// 配色块：一个自绘按钮，底色就是当前颜色，点一下弹系统颜色选择器。
-// 下标 = 设备 * kColorCount + slot；每台设备各存一份，同屏只有当前设备的 6 个可见。
-constexpr int kChipCount = kDeviceCount * kColorCount;
+// Ownerdraw 按钮不会自动保存 BS_AUTOCHECKBOX 的勾选状态，用窗口属性自己记。
+constexpr const wchar_t* kToggleProp = L"PeripheralBattery.Toggle";
 
-COLORREF g_chip_color[kChipCount] = {};
-COLORREF g_cust_colors[16] = {}; // 颜色对话框里的「自定义颜色」，会话内共用
-
-// 底色太亮时描边压暗一点，避免浅色块在白卡片上看不出边界
-COLORREF DarkenColor(COLORREF c)
+bool ToggleState(HWND button)
 {
-    return RGB(GetRValue(c) * 3 / 4, GetGValue(c) * 3 / 4, GetBValue(c) * 3 / 4);
+    return button && GetPropW(button, kToggleProp) != nullptr;
 }
 
-COLORREF ChipTextColor(COLORREF c)
+void SetToggleState(HWND button, bool on)
 {
-    const int luma = ((int)GetRValue(c) * 299 + (int)GetGValue(c) * 587 + (int)GetBValue(c) * 114) / 1000;
-    return luma > 150 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    if (!button)
+        return;
+    if (on)
+        SetPropW(button, kToggleProp, (HANDLE)1);
+    else
+        RemovePropW(button, kToggleProp);
+    InvalidateRect(button, nullptr, FALSE);
 }
 
-// 用指定配置填充全部输入框（设备卡片里的控件按设备索引编号）
+bool GetToggle(HWND dlg, UINT id)
+{
+    return ToggleState(GetDlgItem(dlg, id));
+}
+
 void FillAdvancedFields(HWND hDlg, const RefreshConfig& r, const LayoutConfig& lay,
                         const DeviceStyle* styles, const TextConfig& t)
 {
@@ -674,8 +1017,8 @@ void FillAdvancedFields(HWND hDlg, const RefreshConfig& r, const LayoutConfig& l
 
     for (int i = 0; i < kLayoutFieldsCount; ++i)
         SetIntText(GetDlgItem(hDlg, IDC_LAY0 + i), lay.*kLayoutFields[i].member);
-    CheckDlgButton(hDlg, IDC_SHOW_SEP, lay.show_sep ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hDlg, IDC_DBLCLICK_OPEN, lay.dblclick_open ? BST_CHECKED : BST_UNCHECKED);
+    SetToggleState(GetDlgItem(hDlg, IDC_SHOW_SEP), lay.show_sep);
+    SetToggleState(GetDlgItem(hDlg, IDC_DBLCLICK_OPEN), lay.dblclick_open);
 
     for (int dev = 0; dev < kDeviceCount; ++dev)
     {
@@ -683,12 +1026,12 @@ void FillAdvancedFields(HWND hDlg, const RefreshConfig& r, const LayoutConfig& l
         for (int i = 0; i < kNumFieldsCount; ++i)
             SetIntText(GetDlgItem(hDlg, IDC_NUM0 + dev * kNumFieldsCount + i),
                        s.*kNumFields[i].member);
-        CheckDlgButton(hDlg, IDC_SHOWPCT0 + dev, s.show_pct_sign ? BST_CHECKED : BST_UNCHECKED);
+        SetToggleState(GetDlgItem(hDlg, IDC_SHOWPCT0 + dev), s.show_pct_sign);
         for (int i = 0; i < kColorCount; ++i)
         {
             const int idx = dev * kColorCount + i;
             g_chip_color[idx] = s.*kColorMembers[i];
-            InvalidateRect(GetDlgItem(hDlg, IDC_COLOR0 + idx), nullptr, TRUE);
+            InvalidateRect(GetDlgItem(hDlg, IDC_COLOR0 + idx), nullptr, FALSE);
         }
         SetWindowTextW(GetDlgItem(hDlg, IDC_NOREAD0 + dev), s.no_read.c_str());
     }
@@ -697,7 +1040,6 @@ void FillAdvancedFields(HWND hDlg, const RefreshConfig& r, const LayoutConfig& l
         g_dlg_names[i] = t.name[i];
 }
 
-// 用当前生效的配置填充
 void FillAdvancedFields(HWND hDlg)
 {
     DeviceStyle styles[kDeviceCount];
@@ -707,66 +1049,117 @@ void FillAdvancedFields(HWND hDlg)
                        styles, PluginConfig::Instance().Text());
 }
 
+void AddRectTip(HWND hDlg, UINT_PTR id, const RECT& rc, const wchar_t* text)
+{
+    if (!g_hTip || !text)
+        return;
+    TOOLINFOW ti{};
+    ti.cbSize = TTTOOLINFOW_V1_SIZE;
+    ti.uFlags = TTF_SUBCLASS;
+    ti.hwnd = hDlg;
+    ti.uId = id;
+    ti.rect = rc;
+    ti.lpszText = const_cast<LPWSTR>(text);
+    SendMessageW(g_hTip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+}
+
+void DelRectTip(HWND hDlg, UINT_PTR id)
+{
+    if (!g_hTip)
+        return;
+    TOOLINFOW ti{};
+    ti.cbSize = TTTOOLINFOW_V1_SIZE;
+    ti.hwnd = hDlg;
+    ti.uId = id;
+    SendMessageW(g_hTip, TTM_DELTOOLW, 0, (LPARAM)&ti);
+}
+
+// 自绘标签没有 HWND；按当前设备和页签重建矩形 tooltip（数值标签 / 刷新参数标签 / 布局标签）。
+void RefreshLabelTips(HWND hDlg)
+{
+    if (!g_hTip)
+        return;
+    for (int i = 0; i < kNumFieldsCount; ++i)
+        DelRectTip(hDlg, kTipNumBase + i);
+    for (int i = 0; i < kRefFieldsCount; ++i)
+        DelRectTip(hDlg, kTipRefBase + i);
+    for (int i = 0; i < kLayoutFieldsCount; ++i)
+        DelRectTip(hDlg, kTipLayoutBase + i);
+
+    const DlgLayout& L = g_lay;
+    const int label_h = S(20);
+    if (g_cur_tab == 0)
+    {
+        for (int i = 0; i < kNumFieldsCount; ++i)
+        {
+            const int col = i % 2, row = i / 2;
+            RECT rc{ L.num_col_x[col], L.num_lbl_y[row],
+                     L.num_col_x[col] + L.num_field_w, L.num_lbl_y[row] + label_h };
+            AddRectTip(hDlg, kTipNumBase + i, rc, kNumFields[i].tip);
+        }
+    }
+    else
+    {
+        for (int i = 0; i < kRefFieldsCount; ++i)
+        {
+            if (kRefFields[i].dev != g_cur_dev)
+                continue;
+            int idx = 0;
+            for (int j = 0; j < i; ++j)
+                if (kRefFields[j].dev == g_cur_dev)
+                    ++idx;
+            const int col = idx % 2, row = idx / 2;
+            RECT rc{ L.ref_x[col], L.ref_lbl_y[row],
+                     L.ref_x[col] + L.ref_field_w, L.ref_lbl_y[row] + label_h };
+            AddRectTip(hDlg, kTipRefBase + i, rc, kRefFields[i].tip);
+        }
+    }
+    for (int i = 0; i < kLayoutFieldsCount; ++i)
+    {
+        RECT rc{ L.g_lbl_x[i], L.bottom_y, L.g_lbl_x[i] + L.g_lbl_w, L.bottom_y + L.bottom_h };
+        AddRectTip(hDlg, kTipLayoutBase + i, rc, kLayoutFields[i].tip);
+    }
+}
+
+// 按当前设备 + 当前页签显示/隐藏子控件；所有标签由父窗口按 g_cur_dev / g_cur_tab 绘制。
+void SyncDetailVisible(HWND hDlg)
+{
+    const bool appearance = (g_cur_tab == 0);
+    auto show = [&](UINT id, bool on)
+    {
+        HWND w = GetDlgItem(hDlg, id);
+        if (!w)
+            return;
+        // 不能用 IsWindowVisible：对话框首次显示前父窗口还不可见，所有子控件的
+        // IsWindowVisible 都会是 false，从而跳过真正的隐藏。只看控件自己的样式位。
+        if (((GetWindowLongPtrW(w, GWL_STYLE) & WS_VISIBLE) != 0) == on)
+            return;
+        ShowWindow(w, on ? SW_SHOWNA : SW_HIDE);
+    };
+    for (int dev = 0; dev < kDeviceCount; ++dev)
+    {
+        const bool cur = (dev == g_cur_dev);
+        for (int i = 0; i < kNumFieldsCount; ++i)
+            show(IDC_NUM0 + dev * kNumFieldsCount + i, appearance && cur);
+        show(IDC_NOREAD0 + dev, appearance && cur);
+        show(IDC_SHOWPCT0 + dev, appearance && cur);
+        for (int i = 0; i < kColorCount; ++i)
+            show(IDC_COLOR0 + dev * kColorCount + i, appearance && cur);
+    }
+    for (int i = 0; i < kRefFieldsCount; ++i)
+        show(IDC_REF0 + i, !appearance && kRefFields[i].dev == g_cur_dev);
+    show(IDC_DEV_RESET, appearance);
+    InvalidateRect(GetDlgItem(hDlg, IDC_TAB_APP), nullptr, FALSE);
+    InvalidateRect(GetDlgItem(hDlg, IDC_TAB_REF), nullptr, FALSE);
+    InvalidateRect(hDlg, nullptr, FALSE);
+    RefreshLabelTips(hDlg);
+}
+
 void WarnField(HWND hDlg, HWND edit, const std::wstring& msg)
 {
     MessageBoxW(hDlg, msg.c_str(), L"显示设置", MB_OK | MB_ICONWARNING);
     SetFocus(edit);
     SendMessageW(edit, EM_SETSEL, 0, -1);
-}
-
-// 详情卡标题：设备名 + 类别，跟随左侧列表的选中项
-void UpdateDetailHeader(HWND hDlg)
-{
-    if (g_cur_dev < 0 || g_cur_dev >= kDeviceCount)
-        return;
-    SetWindowTextW(GetDlgItem(hDlg, IDC_DETAIL_NAME), g_dlg_names[g_cur_dev].c_str());
-}
-
-// 按「当前设备 + 当前页签」切换控件显隐。
-// 其余设备 / 另一个页签的输入框只是叠在同一块区域里被隐藏，不重建，
-// 所以切换来回不会丢已经输入但尚未应用的值。
-void SyncDetailVisible(HWND hDlg)
-{
-    const bool app = (g_cur_tab == 0);
-    auto show = [&](UINT id, bool on) {
-        if (HWND w = GetDlgItem(hDlg, id))
-            ShowWindow(w, on ? SW_SHOW : SW_HIDE);
-    };
-
-    // 外观页签：标签只有一份，随页签整体显隐
-    for (int i = 0; i < kNumFieldsCount; ++i)
-        show(IDC_LBL_NUM0 + i, app);
-    for (int i = 0; i < kColorRowsCount; ++i)
-        show(IDC_LBL_COLORROW0 + i, app);
-    for (int i = 0; i < 2; ++i)
-        show(IDC_LBL_COLORHEAD0 + i, app);
-    show(IDC_LBL_CAP_COLOR, app);
-    show(IDC_LBL_NOREAD, app);
-
-    // 刷新页签：标签按 kRefFields 索引，只显示当前设备那几项
-    for (int i = 0; i < kRefFieldsCount; ++i)
-        show(IDC_LBL_REF0 + i, !app && kRefFields[i].dev == g_cur_dev);
-
-
-    // 输入控件按设备分组，只有「当前设备 + 当前页签」那一组可见
-    for (int dev = 0; dev < kDeviceCount; ++dev)
-    {
-        const bool on_app = app && dev == g_cur_dev;
-        const bool on_ref = !app && dev == g_cur_dev;
-        for (int i = 0; i < kNumFieldsCount; ++i)
-            show(IDC_NUM0 + dev * kNumFieldsCount + i, on_app);
-        for (int i = 0; i < kColorCount; ++i)
-            show(IDC_COLOR0 + dev * kColorCount + i, on_app);
-        show(IDC_NOREAD0 + dev, on_app);
-        show(IDC_SHOWPCT0 + dev, on_app);
-        for (int i = 0; i < kRefFieldsCount; ++i)
-            if (kRefFields[i].dev == dev)
-                show(IDC_REF0 + i, on_ref);
-    }
-
-    // 页签按钮重绘选中态
-    InvalidateRect(GetDlgItem(hDlg, IDC_TAB_APP), nullptr, TRUE);
-    InvalidateRect(GetDlgItem(hDlg, IDC_TAB_REF), nullptr, TRUE);
 }
 
 bool ReadIntField(HWND hDlg, HWND edit, const wchar_t* label, int lo, int hi,
@@ -816,14 +1209,12 @@ bool ReadTextField(HWND hDlg, HWND edit, const wchar_t* label, size_t maxlen, st
     return true;
 }
 
-// 颜色由选择器写入，这里只需要取当前值，不会出现非法输入
 bool ReadColorField(HWND, int dev, int slot, COLORREF& out)
 {
     out = g_chip_color[dev * kColorCount + slot];
     return true;
 }
 
-// 校验并写回配置
 bool ReadAdvancedFields(HWND hDlg)
 {
     RefreshConfig r;
@@ -839,17 +1230,14 @@ bool ReadAdvancedFields(HWND hDlg)
     for (int i = 0; i < kRefFieldsCount; ++i)
         r.*kRefFields[i].member = sec[i] * 1000;
 
-    // 全局布局
     LayoutConfig lay = PluginConfig::Instance().Layout();
     for (int i = 0; i < kLayoutFieldsCount; ++i)
         if (!ReadIntField(hDlg, GetDlgItem(hDlg, IDC_LAY0 + i), kLayoutFields[i].label,
                           kLayoutFields[i].lo, kLayoutFields[i].hi, L" ", lay.*kLayoutFields[i].member))
             return false;
-    lay.show_sep = IsDlgButtonChecked(hDlg, IDC_SHOW_SEP) == BST_CHECKED;
-    lay.dblclick_open = IsDlgButtonChecked(hDlg, IDC_DBLCLICK_OPEN) == BST_CHECKED;
+    lay.show_sep = GetToggle(hDlg, IDC_SHOW_SEP);
+    lay.dblclick_open = GetToggle(hDlg, IDC_DBLCLICK_OPEN);
 
-    // 每台设备各一份外观：从当前配置起拷贝，
-    // 这样当前模式没在界面上暴露的字段不会被重置成默认值
     DeviceStyle styles[kDeviceCount];
     for (int dev = 0; dev < kDeviceCount; ++dev)
         styles[dev] = PluginConfig::Instance().Style(dev);
@@ -857,7 +1245,7 @@ bool ReadAdvancedFields(HWND hDlg)
     {
         const std::wstring prefix = PluginConfig::Instance().Name(dev) + L" ";
         DeviceStyle& s = styles[dev];
-        s.show_pct_sign = IsDlgButtonChecked(hDlg, IDC_SHOWPCT0 + dev) == BST_CHECKED;
+        s.show_pct_sign = GetToggle(hDlg, IDC_SHOWPCT0 + dev);
 
         for (int i = 0; i < kNumFieldsCount; ++i)
         {
@@ -897,70 +1285,123 @@ bool ReadAdvancedFields(HWND hDlg)
     return true;
 }
 
-WNDPROC g_origListProc = nullptr; // LISTBOX 原窗口过程（子类化用）
-int g_hover_row = -1;             // 列表当前悬停行（自绘悬停态）
+// ---- 列表与改名 ----
 
-// LISTBOX 子类化：悬停跟踪 + 点击左侧复选框热区切换勾选（其余走默认选中逻辑）
-LRESULT CALLBACK ListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+int CurrentDeviceRow(HWND hDlg)
 {
-    switch (msg)
-    {
-    case WM_MOUSEMOVE:
-        {
-            const LRESULT hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lp);
-            int row = HIWORD(hit) ? -1 : (int)LOWORD(hit);
-            if (row != g_hover_row)
-            {
-                g_hover_row = row;
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
-            TrackMouseEvent(&tme);
-        }
-        break;
-    case WM_MOUSELEAVE:
-        if (g_hover_row != -1)
-        {
-            g_hover_row = -1;
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
-        break;
-    case WM_LBUTTONDBLCLK:
-        {
-            // 双击设备名区域直接改名（复选框区域除外），省掉「先选中再点按钮」
-            const LRESULT hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lp);
-            const int row = HIWORD(hit) ? -1 : (int)LOWORD(hit);
-            if (row >= 0 && row < kDeviceCount && GET_X_LPARAM(lp) >= S(40))
-            {
-                SendMessageW(hwnd, LB_SETCURSEL, row, 0);
-                // 走一遍选中通知，让详情卡同步到这一台，再进入改名
-                SendMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(IDC_DEVLIST, LBN_SELCHANGE),
-                             (LPARAM)hwnd);
-                BeginRename(GetParent(hwnd));
-                return 0;
-            }
-        }
-        break;
-    case WM_LBUTTONDOWN:
-        {
-            Plugin* self = (Plugin*)GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA);
-            const LRESULT hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lp);
-            const int row = HIWORD(hit) ? -1 : (int)LOWORD(hit);
-            if (self && row >= 0 && row < kDeviceCount && GET_X_LPARAM(lp) < S(40))
-            {
-                self->DlgToggle((int)SendMessageW(hwnd, LB_GETITEMDATA, row, 0));
-                UpdateDeviceWarning(GetParent(hwnd));
-                InvalidateRect(hwnd, nullptr, TRUE);
-                return 0;
-            }
-        }
-        break;
-    }
-    return CallWindowProcW(g_origListProc, hwnd, msg, wp, lp);
+    Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+    if (!self)
+        return 0;
+    for (int row = 0; row < kDeviceCount; ++row)
+        if (self->DlgOrderAt(row) == g_cur_dev)
+            return row;
+    return 0;
 }
 
-// BUTTON 子类化：自绘按钮的悬停状态跟踪（WM_DRAWITEM 绘制时使用）
-// 弹系统颜色选择器，选完直接更新色块（不需要手写十六进制）
+void UpdateDeviceListButtons(HWND hDlg)
+{
+    const int row = CurrentDeviceRow(hDlg);
+    EnableWindow(GetDlgItem(hDlg, IDC_UP), row > 0);
+    EnableWindow(GetDlgItem(hDlg, IDC_DOWN), row < kDeviceCount - 1);
+}
+
+// 自绘设备栏不再依赖原生 LISTBOX：重绘由自己的窗口过程整块双缓冲完成，
+// 这里只负责让按钮可用性和整块区域跟上状态。
+void RefreshDeviceList(HWND hDlg)
+{
+    UpdateDeviceListButtons(hDlg);
+    InvalidateRect(GetDlgItem(hDlg, IDC_DEVLIST), nullptr, FALSE);
+    InvalidateRect(hDlg, nullptr, FALSE);
+}
+
+void SelectDevice(HWND hDlg, int dev)
+{
+    if (dev < 0 || dev >= kDeviceCount || dev == g_cur_dev)
+        return;
+    g_cur_dev = dev;
+    SyncDetailVisible(hDlg);
+    RefreshDeviceList(hDlg);
+}
+
+void SetRenameChrome(HWND hDlg, bool on)
+{
+    ShowWindow(GetDlgItem(hDlg, IDC_RENAME), on ? SW_HIDE : SW_SHOWNA);
+    ShowWindow(GetDlgItem(hDlg, IDC_RENAME_OK), on ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(GetDlgItem(hDlg, IDC_RENAME_CANCEL), on ? SW_SHOWNA : SW_HIDE);
+    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME), nullptr, FALSE);
+    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME_OK), nullptr, FALSE);
+    InvalidateRect(GetDlgItem(hDlg, IDC_RENAME_CANCEL), nullptr, FALSE);
+    InvalidateRect(hDlg, nullptr, TRUE);
+}
+
+void EndRename(HWND hDlg, bool keep)
+{
+    if (!g_name_edit)
+        return;
+    HWND e = g_name_edit;
+    const int dev = g_rename_dev;
+    g_name_edit = nullptr;
+    g_rename_dev = -1;
+    if (keep && dev >= 0)
+    {
+        wchar_t buf[128]{};
+        GetWindowTextW(e, buf, 128);
+        std::wstring v(buf);
+        size_t b = 0, n = v.size();
+        while (b < n && (v[b] == L' ' || v[b] == L'\t'))
+            ++b;
+        while (n > b && (v[n - 1] == L' ' || v[n - 1] == L'\t'))
+            --n;
+        v = v.substr(b, n - b);
+        if (v.size() > kDevNameMax)
+            v.resize(kDevNameMax);
+        if (!v.empty())
+            g_dlg_names[dev] = v;
+    }
+    DestroyWindow(e);
+    SetRenameChrome(hDlg, false);
+
+    HWND hList = GetDlgItem(hDlg, IDC_DEVLIST);
+    RefreshDeviceList(hDlg);
+    if (hList)
+    {
+        SetFocus(hList);
+    }
+    InvalidateRect(hDlg, nullptr, TRUE);
+}
+
+void BeginRename(HWND hDlg)
+{
+    if (g_name_edit)
+        return;
+    if (g_cur_dev < 0 || g_cur_dev >= kDeviceCount)
+        return;
+
+    g_rename_dev = g_cur_dev;
+    g_name_edit = CreateWindowExW(0, L"EDIT", g_dlg_names[g_cur_dev].c_str(),
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                  g_lay.name_edit_x, g_lay.name_edit_y,
+                                  g_lay.name_edit_w, g_lay.name_edit_h, hDlg,
+                                  (HMENU)(UINT_PTR)IDC_DEVNAME, GetModuleHandleW(nullptr), nullptr);
+    if (!g_name_edit)
+    {
+        g_rename_dev = -1;
+        return;
+    }
+
+    SendMessageW(g_name_edit, WM_SETFONT, (WPARAM)g_font_name, TRUE);
+    SendMessageW(g_name_edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                 MAKELPARAM(S(6), S(6)));
+    SendMessageW(g_name_edit, EM_SETLIMITTEXT, (WPARAM)kDevNameMax, 0);
+    SendMessageW(g_name_edit, EM_SETSEL, 0, -1);
+
+    SetRenameChrome(hDlg, true);
+    SetFocus(g_name_edit);
+    InvalidateRect(hDlg, nullptr, TRUE);
+}
+
+// ---- 按钮悬停子类化 / 颜色选择 ----
+
 void PickChipColor(HWND hDlg, int idx)
 {
     if (idx < 0 || idx >= kChipCount)
@@ -982,6 +1423,12 @@ LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
     {
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        // 自绘按钮的焦点框不是由系统画的；焦点移走后必须自己重绘，
+        // 否则上一只开关的蓝色焦点圈会留在原地，看起来像残留选中态。
+        InvalidateRect(hwnd, nullptr, FALSE);
+        break;
     case WM_MOUSEMOVE:
         if (g_hover_btn != hwnd)
         {
@@ -1002,159 +1449,447 @@ LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return CallWindowProcW(g_origBtnProc, hwnd, msg, wp, lp);
 }
 
+bool IsToggleId(UINT id)
+{
+    return id == IDC_SHOW_SEP || id == IDC_DBLCLICK_OPEN ||
+           (id >= IDC_SHOWPCT0 && id < IDC_SHOWPCT0 + (UINT)kDeviceCount);
+}
+
+void ToggleOwnerButton(HWND hwnd)
+{
+    SetToggleState(hwnd, !ToggleState(hwnd));
+}
+
+// ---- 全自绘设备栏（独立窗口类，不再用原生 LISTBOX） ----
+
+void DeviceListRowRect(HWND hwnd, int row, RECT& rc)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    rc.left = cr.left + S(2);
+    rc.right = cr.right - S(2);
+    rc.top = row * g_lay.row_h + S(2);
+    rc.bottom = (row + 1) * g_lay.row_h - S(2);
+}
+
+void DeviceListSwitchRect(HWND hwnd, int row, RECT& rc)
+{
+    RECT rr{};
+    DeviceListRowRect(hwnd, row, rr);
+    const int sw = S(36), sh = S(20);
+    rc.right = rr.right - S(10);
+    rc.left = rc.right - sw;
+    rc.top = rr.top + ((rr.bottom - rr.top) - sh) / 2;
+    rc.bottom = rc.top + sh;
+}
+
+void InvalidateDeviceRow(HWND hwnd, int row)
+{
+    if (row < 0 || row >= kDeviceCount)
+        return;
+    RECT rc{};
+    DeviceListRowRect(hwnd, row, rc);
+    InflateRect(&rc, S(1), S(1));
+    InvalidateRect(hwnd, &rc, FALSE);
+}
+
+int DeviceRowAt(HWND hwnd, LPARAM lp, POINT* out_pt = nullptr)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+    if (out_pt)
+        *out_pt = pt;
+    if (pt.x < cr.left || pt.x >= cr.right || pt.y < cr.top || pt.y >= cr.bottom)
+        return -1;
+    const int row = (pt.y - cr.top) / g_lay.row_h;
+    return (row >= 0 && row < kDeviceCount) ? row : -1;
+}
+
+void PaintDeviceList(HWND hwnd, HDC dc)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    FillRect(dc, &cr, (HBRUSH)GetStockObject(WHITE_BRUSH));
+
+    Plugin* self = (Plugin*)GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA);
+    if (!self)
+        return;
+
+    for (int row = 0; row < kDeviceCount; ++row)
+    {
+        const int dev = self->DlgOrderAt(row);
+        if (dev < 0 || dev >= kDeviceCount)
+            continue;
+        RECT rc{};
+        DeviceListRowRect(hwnd, row, rc);
+        const int row_h = rc.bottom - rc.top;
+        const bool sel = (dev == g_cur_dev);
+        const bool hov = (row == g_hover_row) && !sel;
+
+        if (GdiplusToken())
+        {
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            if (sel)
+            {
+                FillRoundRect(g, (float)rc.left, (float)rc.top,
+                              (float)(rc.right - rc.left), (float)row_h,
+                              (float)S(11), Gp(RGB(240, 244, 249)));
+                Gdiplus::Pen p(Gdiplus::Color(255, 211, 221, 233), 1.0f);
+                StrokeRoundRect(g, (float)rc.left + 0.5f, (float)rc.top + 0.5f,
+                                (float)(rc.right - rc.left) - 1.0f, (float)row_h - 1.0f,
+                                (float)S(11), p);
+            }
+            else if (hov)
+            {
+                FillRoundRect(g, (float)rc.left, (float)rc.top,
+                              (float)(rc.right - rc.left), (float)row_h,
+                              (float)S(11), Gp(RGB(247, 249, 252)));
+            }
+        }
+
+        const int tile = S(34);
+        DrawDeviceTile(dc, rc.left + S(9), rc.top + (row_h - tile) / 2, tile, dev);
+
+        RECT sr{};
+        DeviceListSwitchRect(hwnd, row, sr);
+        const int text_x = rc.left + S(9) + tile + S(10);
+        const int text_w = sr.left - S(10) - text_x;
+        DrawTextIn(dc, g_font_list, kInk, text_x, rc.top, text_w, row_h,
+                   g_dlg_names[dev].c_str(),
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DrawSwitch(dc, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top,
+                   self->DlgShowFor(dev));
+    }
+}
+
+void InvalidateDeviceHint(HWND hList)
+{
+    RECT hint{ g_lay.list_x, g_lay.hint_y,
+               g_lay.list_x + g_lay.list_w, g_lay.hint_y + g_lay.hint_h };
+    InvalidateRect(GetParent(hList), &hint, FALSE);
+}
+
+LRESULT CALLBACK DeviceListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    const HWND hDlg = GetParent(hwnd);
+    switch (msg)
+    {
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_PAINT:
+        {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            const int w = rc.right, h = rc.bottom;
+            HDC mem = CreateCompatibleDC(hdc);
+            HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            PaintDeviceList(hwnd, mem);
+            BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+    case WM_MOUSEMOVE:
+        {
+            const int row = DeviceRowAt(hwnd, lp);
+            if (row != g_hover_row)
+            {
+                const int old = g_hover_row;
+                g_hover_row = row;
+                InvalidateDeviceRow(hwnd, old);
+                InvalidateDeviceRow(hwnd, row);
+            }
+            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+            return 0;
+        }
+
+    case WM_MOUSELEAVE:
+        if (g_hover_row != -1)
+        {
+            const int old = g_hover_row;
+            g_hover_row = -1;
+            InvalidateDeviceRow(hwnd, old);
+        }
+        return 0;
+
+    case WM_LBUTTONDOWN:
+        {
+            POINT pt{};
+            const int row = DeviceRowAt(hwnd, lp, &pt);
+            if (row < 0)
+                return 0;
+            Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+            if (!self)
+                return 0;
+            SetFocus(hwnd);
+            const int dev = self->DlgOrderAt(row);
+            RECT sr{};
+            DeviceListSwitchRect(hwnd, row, sr);
+            if (PtInRect(&sr, pt))
+            {
+                self->DlgToggle(dev);
+                InvalidateDeviceRow(hwnd, row);
+                InvalidateDeviceHint(hwnd);
+            }
+            else
+            {
+                SelectDevice(hDlg, dev);
+            }
+            return 0;
+        }
+
+    case WM_LBUTTONDBLCLK:
+        {
+            POINT pt{};
+            const int row = DeviceRowAt(hwnd, lp, &pt);
+            if (row < 0)
+                return 0;
+            RECT sr{};
+            DeviceListSwitchRect(hwnd, row, sr);
+            if (PtInRect(&sr, pt))
+                return 0; // 双击开关只接受第一次点击
+            Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+            if (!self)
+                return 0;
+            SetFocus(hwnd);
+            SelectDevice(hDlg, self->DlgOrderAt(row));
+            BeginRename(hDlg);
+            return 0;
+        }
+
+    case WM_GETDLGCODE:
+        return DLGC_WANTARROWS;
+
+    case WM_KEYDOWN:
+        {
+            if (wp == VK_UP || wp == VK_DOWN || wp == VK_HOME || wp == VK_END)
+            {
+                int row = CurrentDeviceRow(hDlg);
+                if (wp == VK_UP && row > 0)
+                    --row;
+                else if (wp == VK_DOWN && row < kDeviceCount - 1)
+                    ++row;
+                else if (wp == VK_HOME)
+                    row = 0;
+                else if (wp == VK_END)
+                    row = kDeviceCount - 1;
+                Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+                if (self)
+                    SelectDevice(hDlg, self->DlgOrderAt(row));
+                return 0;
+            }
+            if (wp == VK_SPACE)
+            {
+                Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+                const int row = CurrentDeviceRow(hDlg);
+                if (self)
+                {
+                    self->DlgToggle(g_cur_dev);
+                    InvalidateDeviceRow(hwnd, row);
+                    InvalidateDeviceHint(hwnd);
+                }
+                return 0;
+            }
+            break;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// ---- 颜色块与按钮绘制 ----
+
+HBRUSH WhiteBrush()
+{
+    static HBRUSH br = CreateSolidBrush(RGB(255, 255, 255));
+    return br;
+}
+
+HBRUSH FieldBgBrush()
+{
+    static HBRUSH br = CreateSolidBrush(kFieldBg);
+    return br;
+}
+
+HBRUSH RenameBgBrush()
+{
+    static HBRUSH br = CreateSolidBrush(RGB(239, 246, 255));
+    return br;
+}
+
+// 输入框只画在内侧 3px 的圆角里；让整个圆角字段（包括边框）都可点击，
+// 点击标签/卡片空白时则把焦点移走，从而退出输入态并保留已输入的值。
+UINT FieldAtPoint(HWND hDlg, POINT pt)
+{
+    const DlgLayout& L = g_lay;
+    auto inside = [&](int x, int y, int w, int h)
+    {
+        return pt.x >= x && pt.y >= y && pt.x < x + w && pt.y < y + h;
+    };
+    if (g_name_edit &&
+        inside(L.name_field_x, L.name_field_y, L.name_field_w, L.name_field_h))
+        return IDC_DEVNAME;
+    if (g_cur_tab == 0)
+    {
+        for (int i = 0; i < kNumFieldsCount; ++i)
+        {
+            const int col = i % 2, row = i / 2;
+            if (inside(L.num_col_x[col], L.num_field_y[row], L.num_field_w, L.field_h))
+                return IDC_NUM0 + g_cur_dev * kNumFieldsCount + i;
+        }
+        if (inside(L.noread_field_x, L.noread_field_y, L.noread_field_w, L.noread_field_h))
+            return IDC_NOREAD0 + g_cur_dev;
+    }
+    else
+    {
+        for (int i = 0; i < kRefFieldsCount; ++i)
+        {
+            if (kRefFields[i].dev != g_cur_dev)
+                continue;
+            int idx = 0;
+            for (int j = 0; j < i; ++j)
+                if (kRefFields[j].dev == g_cur_dev)
+                    ++idx;
+            const int col = idx % 2, row = idx / 2;
+            if (inside(L.ref_x[col], L.ref_field_y[row], L.ref_field_w, L.field_h))
+                return IDC_REF0 + i;
+        }
+    }
+    for (int i = 0; i < kLayoutFieldsCount; ++i)
+        if (inside(L.g_ed_x[i], L.g_field_y, L.g_ed_w, L.g_field_h))
+            return IDC_LAY0 + i;
+    return 0;
+}
+
+void ResetLayoutDefaults(HWND hDlg)
+{
+    const LayoutConfig d;
+    for (int i = 0; i < kLayoutFieldsCount; ++i)
+        SetIntText(GetDlgItem(hDlg, IDC_LAY0 + i), d.*kLayoutFields[i].member);
+    SetToggleState(GetDlgItem(hDlg, IDC_SHOW_SEP), d.show_sep);
+    SetToggleState(GetDlgItem(hDlg, IDC_DBLCLICK_OPEN), d.dblclick_open);
+    InvalidateRect(hDlg, nullptr, FALSE);
+}
+
+void ResetDeviceDefaults(HWND hDlg, int dev)
+{
+    if (dev < 0 || dev >= kDeviceCount)
+        return;
+
+    const DeviceStyle d;
+    for (int i = 0; i < kNumFieldsCount; ++i)
+        SetIntText(GetDlgItem(hDlg, IDC_NUM0 + dev * kNumFieldsCount + i),
+                   d.*kNumFields[i].member);
+    SetToggleState(GetDlgItem(hDlg, IDC_SHOWPCT0 + dev), d.show_pct_sign);
+    for (int i = 0; i < kColorCount; ++i)
+    {
+        const int idx = dev * kColorCount + i;
+        g_chip_color[idx] = d.*kColorMembers[i];
+        InvalidateRect(GetDlgItem(hDlg, IDC_COLOR0 + idx), nullptr, FALSE);
+    }
+    SetWindowTextW(GetDlgItem(hDlg, IDC_NOREAD0 + dev), d.no_read.c_str());
+
+    const RefreshConfig r;
+    for (int i = 0; i < kRefFieldsCount; ++i)
+        if (kRefFields[i].dev == dev)
+            SetIntText(GetDlgItem(hDlg, IDC_REF0 + i), SecFromMs(r.*kRefFields[i].member));
+
+    g_dlg_names[dev] = kDefaultDeviceNames[dev];
+    SyncDetailVisible(hDlg);
+    RefreshDeviceList(hDlg);
+    InvalidateRect(hDlg, nullptr, FALSE);
+}
+
 LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     Plugin* self = (Plugin*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     switch (msg)
     {
     case WM_INITDIALOG:
-        // 创建参数即 Plugin 实例；本过程经 DefDlgProc 转发，未处理的消息返回 FALSE
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
         return TRUE;
-    case WM_ERASEBKGND:
+
+    case WM_LBUTTONDOWN:
         {
-            // 浅灰画布 + 三张白色圆角卡片（左「设备」/ 右「详情」/ 底部「全局布局」）。
-            // 卡片在这里画，任何局部重绘都会连带重画底下的卡片，不会留下灰块。
-            const DlgLayout& L = g_lay;
-            HDC hdc = (HDC)wp;
-            RECT rc;
-            GetClientRect(hwnd, &rc);
-            FillRect(hdc, &rc, DlgBgBrush());
-
-            auto card = [&](int x, int y, int w, int h) {
-                HGDIOBJ op = SelectObject(hdc, CreatePen(PS_SOLID, 1, RGB(228, 228, 232)));
-                HGDIOBJ ob = SelectObject(hdc, CreateSolidBrush(RGB(255, 255, 255)));
-                RoundRect(hdc, x, y, x + w, y + h, L.radius * 2, L.radius * 2);
-                DeleteObject(SelectObject(hdc, op));
-                DeleteObject(SelectObject(hdc, ob));
-            };
-            card(L.left_x, L.left_y, L.left_w, L.left_h);
-            card(L.right_x, L.right_y, L.right_w, L.right_h);
-            card(L.margin, L.global_y, L.w - L.margin * 2, L.global_h);
-
-            // 底部「全局布局」标签与参数之间的竖分隔线
-            {
-                HPEN pen = CreatePen(PS_SOLID, 1, RGB(226, 226, 230));
-                HGDIOBJ op = SelectObject(hdc, pen);
-                const int y0 = L.global_y + (L.global_h - L.field_h) / 2;
-                MoveToEx(hdc, L.g_sep_x, y0, nullptr);
-                LineTo(hdc, L.g_sep_x, y0 + L.field_h);
-                SelectObject(hdc, op);
-                DeleteObject(pen);
-            }
-
-            // 页签底部的整条分隔线（选中页签会在自己身上盖一段主题蓝）
-            {
-                HPEN pen = CreatePen(PS_SOLID, 1, RGB(232, 232, 236));
-                HGDIOBJ op = SelectObject(hdc, pen);
-                const int y = L.tab_y + L.tab_h - 1;
-                MoveToEx(hdc, L.right_x + L.pad, y, nullptr);
-                LineTo(hdc, L.right_x + L.right_w - L.pad, y);
-                SelectObject(hdc, op);
-                DeleteObject(pen);
-            }
-            return 1;
-        }
-    case WM_PAINT:
-        {
-            // 背景与卡片都由 WM_ERASEBKGND 负责，这里只消化重绘区域
-            PAINTSTRUCT ps;
-            BeginPaint(hwnd, &ps);
-            EndPaint(hwnd, &ps);
+            POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            const UINT id = FieldAtPoint(hwnd, pt);
+            HWND target = id ? GetDlgItem(hwnd, id) : hwnd;
+            if (target && GetFocus() != target)
+                SetFocus(target);
+            if (target && target != g_name_edit && target != hwnd)
+                SendMessageW(target, EM_SETSEL, 0, -1);
             return TRUE;
         }
-    case WM_CTLCOLORSTATIC:
+
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_PAINT:
         {
-            // 卡片内的标签：白底、透明字，与卡片同色；不同用途换文字色
-            HDC hdc = (HDC)wp;
-            const UINT sid = GetDlgCtrlID((HWND)lp);
-            if (sid == IDC_DEVWARN)
-                SetTextColor(hdc, RGB(176, 90, 28)); // 提示用暖色，与普通标签区分
-            else if (sid == IDC_DETAIL_NAME)
-                SetTextColor(hdc, RGB(20, 20, 24));
-            else
-                SetTextColor(hdc, RGB(38, 38, 42));
-            SetBkColor(hdc, RGB(255, 255, 255));
-            SetBkMode(hdc, TRANSPARENT);
-            return (LRESULT)WhiteBrush();
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            const int w = rc.right - rc.left;
+            const int h = rc.bottom - rc.top;
+            HDC mem = CreateCompatibleDC(hdc);
+            HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            PaintAll(hwnd, mem, w, h);
+            BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            EndPaint(hwnd, &ps);
+            return 0;
         }
+
     case WM_CTLCOLOREDIT:
-        // 配色输入框以该颜色作背景，文字按亮度取黑白
         {
+            HDC hdc = (HDC)wp;
             HWND e = (HWND)lp;
             if (e == g_name_edit)
             {
-                // 改名输入框：浅蓝底，配合行上的蓝框表明正在编辑
-                static HBRUSH br = CreateSolidBrush(RGB(232, 243, 255));
-                HDC hdc = (HDC)wp;
-                SetTextColor(hdc, RGB(20, 20, 20));
-                SetBkColor(hdc, RGB(232, 243, 255));
-                return (LRESULT)br;
+                SetTextColor(hdc, kInk);
+                SetBkColor(hdc, RGB(239, 246, 255));
+                return (LRESULT)RenameBgBrush();
             }
+            SetTextColor(hdc, kInk);
+            SetBkColor(hdc, kFieldBg);
+            return (LRESULT)FieldBgBrush();
         }
-        break;
+
+    case WM_CTLCOLORLISTBOX:
+        {
+            HDC hdc = (HDC)wp;
+            SetTextColor(hdc, kInk);
+            SetBkColor(hdc, RGB(255, 255, 255));
+            return (LRESULT)WhiteBrush();
+        }
+
     case WM_DESTROY:
         KillTimer(hwnd, kRenameBlurTimer);
-        g_name_edit = nullptr; // 子控件随对话框一起销毁，留指针只为避免误用
+        g_name_edit = nullptr;
         g_rename_dev = -1;
         g_hover_row = -1;
+        g_hover_btn = nullptr;
+        g_hTip = nullptr;
         break;
+
     case WM_DRAWITEM:
         {
             LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lp;
 
-            // ---- 设备列表行：白卡片 + 圆角行高亮（选中淡蓝 / 悬停浅灰）+ 圆角复选框 ----
-            if (dis->CtlID == IDC_DEVLIST && dis->itemID != (UINT)-1)
-            {
-                const int dev = (int)dis->itemData;
-                HDC hdc = dis->hDC;
-                RECT rc = dis->rcItem;
-                const bool sel = (dis->itemState & ODS_SELECTED) != 0;
-                const bool hov = (g_hover_row == (int)dis->itemID) && !sel;
-
-                const COLORREF bg =
-                    sel ? RGB(233, 243, 255) : (hov ? RGB(244, 244, 246) : RGB(255, 255, 255));
-                RECT rr = rc;
-                InflateRect(&rr, -S(2), -S(2));
-                HGDIOBJ op = SelectObject(hdc, CreatePen(PS_SOLID, 1, bg));
-                HGDIOBJ ob = SelectObject(hdc, CreateSolidBrush(bg));
-                RoundRect(hdc, rr.left, rr.top, rr.right, rr.bottom, S(6), S(6));
-                DeleteObject(SelectObject(hdc, op));
-                DeleteObject(SelectObject(hdc, ob));
-
-                // 复选框：未选白底灰边、选中主题蓝底白勾
-                const int bh = rc.bottom - rc.top;
-                const int cs = S(18);
-                const bool checked = self && self->DlgShowFor(dev);
-                const RECT box{ rc.left + S(12), rc.top + (bh - cs) / 2,
-                                rc.left + S(12) + cs, rc.top + (bh - cs) / 2 + cs };
-                const COLORREF fillCol = checked ? RGB(0, 103, 192) : RGB(255, 255, 255);
-                const COLORREF brdCol = checked ? RGB(0, 103, 192) : RGB(130, 130, 135);
-                op = SelectObject(hdc, CreatePen(PS_SOLID, 1, brdCol));
-                ob = SelectObject(hdc, CreateSolidBrush(fillCol));
-                RoundRect(hdc, box.left, box.top, box.right, box.bottom, S(4), S(4));
-                DeleteObject(SelectObject(hdc, op));
-                DeleteObject(SelectObject(hdc, ob));
-                if (checked)
-                {
-                    HGDIOBJ oh = SelectObject(hdc, CreatePen(PS_SOLID, Max2(S(2), 1), RGB(255, 255, 255)));
-                    MoveToEx(hdc, box.left + cs * 4 / 20, box.top + cs * 9 / 20, nullptr);
-                    LineTo(hdc, box.left + cs * 8 / 20, box.top + cs * 14 / 20);
-                    LineTo(hdc, box.left + cs * 15 / 20, box.top + cs * 6 / 20);
-                    DeleteObject(SelectObject(hdc, oh));
-                }
-
-                SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, RGB(20, 20, 20));
-                RECT rcTxt = rc;
-                rcTxt.left += S(40);
-                DrawTextW(hdc, g_dlg_names[dev].c_str(), -1, &rcTxt,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-
-                return TRUE;
-            }
-
-            // ---- 配色块：底色即当前颜色，文字是十六进制；点击弹颜色选择器 ----
+            // ---- 配色块 ----
             if (dis->CtlID >= IDC_COLOR0 && dis->CtlID < IDC_COLOR0 + (UINT)kChipCount)
             {
                 const int idx = (int)dis->CtlID - (int)IDC_COLOR0;
@@ -1162,204 +1897,277 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 const bool hover = (g_hover_btn == dis->hwndItem);
                 HDC hdc = dis->hDC;
                 RECT rc = dis->rcItem;
-
-                HGDIOBJ op = SelectObject(hdc, CreatePen(PS_SOLID, 1,
-                                                         hover ? RGB(0, 103, 192) : DarkenColor(c)));
-                HGDIOBJ ob = SelectObject(hdc, CreateSolidBrush(c));
-                RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, S(8), S(8));
-                DeleteObject(SelectObject(hdc, op));
-                DeleteObject(SelectObject(hdc, ob));
-
+                if (GdiplusToken())
+                {
+                    Gdiplus::Graphics g(hdc);
+                    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                    FillRoundRect(g, (float)rc.left, (float)rc.top,
+                                  (float)(rc.right - rc.left), (float)(rc.bottom - rc.top),
+                                  (float)S(9), Gp(c));
+                    // 悬停只略微加深中性描边，不再铺一圈醒目的蓝色焦点框。
+                    Gdiplus::Pen border(Gdiplus::Color(hover ? 75 : 40, 15, 23, 42),
+                                        hover ? 1.5f : 1.0f);
+                    StrokeRoundRect(g, (float)rc.left + 1.0f, (float)rc.top + 1.0f,
+                                    (float)(rc.right - rc.left) - 2.0f,
+                                    (float)(rc.bottom - rc.top) - 2.0f, (float)S(8), border);
+                }
                 wchar_t buf[8]{};
                 swprintf(buf, 8, L"%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
-                HGDIOBJ of = SelectObject(hdc, (HFONT)SendMessageW(dis->hwndItem, WM_GETFONT, 0, 0));
-                SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, ChipTextColor(c));
-                DrawTextW(hdc, buf, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                SelectObject(hdc, of);
+                DrawTextIn(hdc, g_font_section, ChipTextColor(c), rc.left, rc.top,
+                           rc.right - rc.left, rc.bottom - rc.top, buf,
+                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 return TRUE;
             }
 
-            // ---- 页签：选中项主题蓝字 + 2px 底线，未选中灰字 + 1px 浅线 ----
+            // ---- 页签：纯文字 + 选中下划线，不再加轨道底色 ----
             if (dis->CtlID == IDC_TAB_APP || dis->CtlID == IDC_TAB_REF)
             {
                 const bool on = (dis->CtlID == IDC_TAB_APP) ? (g_cur_tab == 0) : (g_cur_tab == 1);
                 const bool hover = (g_hover_btn == dis->hwndItem) && !on;
                 HDC hdc = dis->hDC;
                 RECT rc = dis->rcItem;
-
                 FillRect(hdc, &rc, WhiteBrush());
-                if (hover)
-                {
-                    RECT rh = rc;
-                    rh.bottom -= 1;
-                    FillRect(hdc, &rh, DlgHoverBrush());
-                }
-
-                // 底线：选中用主题蓝加粗，未选中补一条与页面同色的细线，保证整条线连贯
-                RECT ln = rc;
-                ln.top = ln.bottom - (on ? Max2(S(2), 2) : 1);
-                HBRUSH b = CreateSolidBrush(on ? RGB(0, 103, 192) : RGB(232, 232, 236));
-                FillRect(hdc, &ln, b);
-                DeleteObject(b);
-
                 wchar_t caption[32];
-                int n = GetWindowTextW(dis->hwndItem, caption, 32);
-                SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, on ? RGB(0, 103, 192) : (hover ? RGB(60, 60, 66) : RGB(112, 112, 118)));
-                DrawTextW(hdc, caption, n, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                const int n = GetWindowTextW(dis->hwndItem, caption, 32);
+                const HFONT tabFont = on ? g_font_section : g_font_base;
+                const int textW = MeasureText(hdc, tabFont, caption);
+                if (on && GdiplusToken())
+                {
+                    Gdiplus::Graphics g(hdc);
+                    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                    FillRoundRect(g, (float)rc.left + ((rc.right - rc.left) - textW) * 0.5f,
+                                  (float)rc.bottom - S(5), (float)textW, (float)S(2),
+                                  (float)S(1), Gp(kAccent));
+                }
+                DrawTextIn(hdc, on ? g_font_section : g_font_base,
+                           on ? kAccentDark : (hover ? kInk2 : kMuted),
+                           rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                           caption, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                (void)n;
                 return TRUE;
             }
 
-            // ---- 按钮：圆角 4px，白底灰边；默认（确定）主题蓝底白字 ----
+            // ---- 开关按钮（标签 + 右侧 Switch） ----
+            if (IsToggleId(dis->CtlID))
+            {
+                HDC hdc = dis->hDC;
+                RECT rc = dis->rcItem;
+                FillRect(hdc, &rc, WhiteBrush());
+                const bool on = ToggleState(dis->hwndItem);
+                const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+                const bool hover = (g_hover_btn == dis->hwndItem) && !disabled;
+                wchar_t caption[128];
+                GetWindowTextW(dis->hwndItem, caption, 128);
+                const int sw = S(36), sh = S(20);
+                const int sx = rc.right - sw;
+                DrawTextIn(hdc, g_font_base, disabled ? kFaint : (hover ? kAccentDark : kInk2),
+                           rc.left, rc.top, rc.right - rc.left - sw - S(8), rc.bottom - rc.top,
+                           caption, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawSwitch(hdc, sx, rc.top + (rc.bottom - rc.top - sh) / 2, sw, sh, on);
+                return TRUE;
+            }
+
+            // ---- 普通按钮 ----
             if (dis->CtlType == ODT_BUTTON)
             {
                 HDC hdc = dis->hDC;
                 RECT rc = dis->rcItem;
-                bool defBtn = (dis->CtlID == IDC_OK || dis->CtlID == IDC_RENAME_OK);
-                bool disabled = (dis->itemState & ODS_DISABLED) != 0;
-                bool hover = (g_hover_btn == dis->hwndItem) && !disabled;
-                bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+                const UINT id = dis->CtlID;
+                const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+                const bool hover = (g_hover_btn == dis->hwndItem) && !disabled;
+                const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+                const bool primary = (id == IDC_OK || id == IDC_RENAME_OK);
+                const bool accentSoft = (id == IDC_APPLY);
 
-                COLORREF fill, border, txt;
-                if (defBtn)
+                // 清掉整个按钮矩形：圆角外漏出的底图必须和父窗口完全一致。
+                // 底部按钮在渐变上，其余操作都在白色卡片里。
+                const bool footer_button =
+                    (id == IDC_OK || id == IDC_APPLY || id == IDC_CANCEL);
+                if (footer_button)
                 {
-                    fill = pressed ? RGB(0, 89, 169) : (hover ? RGB(26, 120, 208) : RGB(0, 103, 192));
-                    border = RGB(0, 80, 158);
-                    txt = RGB(255, 255, 255);
-                }
-                else if (disabled)
-                {
-                    fill = kDlgBg;
-                    border = RGB(225, 225, 228);
-                    txt = RGB(178, 178, 184);
+                    RECT wr{};
+                    GetWindowRect(dis->hwndItem, &wr);
+                    POINT pt{ wr.left, wr.top };
+                    MapWindowPoints(HWND_DESKTOP, hwnd, &pt, 1);
+                    RECT parent_rc{};
+                    GetClientRect(hwnd, &parent_rc);
+                    PaintFooterBackdrop(hdc, parent_rc.right, parent_rc.bottom, -pt.x, -pt.y);
                 }
                 else
                 {
-                    fill = pressed ? RGB(229, 236, 245) : (hover ? RGB(245, 249, 255) : RGB(255, 255, 255));
-                    border = hover || pressed ? RGB(0, 103, 192) : RGB(198, 198, 203);
-                    txt = RGB(38, 38, 42);
+                    FillRect(hdc, &rc, WhiteBrush());
                 }
 
-                HGDIOBJ op = SelectObject(hdc, CreatePen(PS_SOLID, 1, border));
-                HGDIOBJ ob = SelectObject(hdc, CreateSolidBrush(fill));
-                RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 6, 6);
-                DeleteObject(SelectObject(hdc, op));
-                DeleteObject(SelectObject(hdc, ob));
+                COLORREF fill, border, txt;
+                if (disabled)
+                {
+                    fill = RGB(244, 246, 250);
+                    border = RGB(226, 232, 240);
+                    txt = RGB(148, 163, 184);
+                }
+                else if (primary)
+                {
+                    fill = pressed ? kAccentDark : (hover ? RGB(59, 130, 246) : kAccent);
+                    border = fill;
+                    txt = RGB(255, 255, 255);
+                }
+                else if (accentSoft)
+                {
+                    fill = pressed ? RGB(219, 234, 254) : (hover ? RGB(222, 235, 255) : RGB(234, 242, 255));
+                    border = fill;
+                    txt = kAccentDark;
+                }
+                else
+                {
+                    // 次要按钮的悬停只做很浅的中性色变化，不描蓝色边框。
+                    fill = pressed ? RGB(241, 245, 249) : (hover ? RGB(248, 250, 252) : RGB(255, 255, 255));
+                    border = kLine;
+                    txt = kInk2;
+                }
 
+                if (GdiplusToken())
+                {
+                    Gdiplus::Graphics g(hdc);
+                    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                    if (primary && !disabled)
+                    {
+                        FillRoundRect(g, (float)rc.left, (float)rc.top + S(2),
+                                      (float)(rc.right - rc.left), (float)(rc.bottom - rc.top),
+                                      (float)S(9), Gdiplus::Color(30, 37, 99, 235));
+                    }
+                    FillRoundRect(g, (float)rc.left, (float)rc.top,
+                                  (float)(rc.right - rc.left), (float)(rc.bottom - rc.top),
+                                  (float)S(9), Gp(fill));
+                    Gdiplus::Pen pen(Gp(border), 1.0f);
+                    StrokeRoundRect(g, (float)rc.left + 0.5f, (float)rc.top + 0.5f,
+                                    (float)(rc.right - rc.left) - 1.0f,
+                                    (float)(rc.bottom - rc.top) - 1.0f, (float)S(9), pen);
+                }
                 wchar_t caption[64];
-                int n = GetWindowTextW(dis->hwndItem, caption, 64);
-                SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, txt);
-                DrawTextW(hdc, caption, n, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                GetWindowTextW(dis->hwndItem, caption, 64);
+                DrawTextIn(hdc, g_font_section, txt, rc.left, rc.top, rc.right - rc.left,
+                           rc.bottom - rc.top, caption,
+                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 return TRUE;
             }
             return FALSE;
         }
+
     case WM_COMMAND:
         {
-            UINT id = LOWORD(wp);
-            if (HIWORD(wp) == BN_CLICKED && id >= IDC_COLOR0 && id < IDC_COLOR0 + (UINT)kChipCount)
+            const UINT id = LOWORD(wp);
+            const UINT code = HIWORD(wp);
+
+            if (code == EN_SETFOCUS || code == EN_KILLFOCUS)
+                InvalidateRect(hwnd, nullptr, TRUE);
+
+            if (code == BN_CLICKED && IsToggleId(id))
+            {
+                ToggleOwnerButton((HWND)lp);
+                return TRUE;
+            }
+            if (code == BN_CLICKED && id >= IDC_COLOR0 && id < IDC_COLOR0 + (UINT)kChipCount)
             {
                 PickChipColor(hwnd, (int)id - (int)IDC_COLOR0);
                 return TRUE;
             }
-            if (id == IDC_DEVNAME && HIWORD(wp) == EN_KILLFOCUS)
+            if (id == IDC_DEVNAME && code == EN_KILLFOCUS)
             {
-                // 失焦提交延后一点再判断：点「确认 / 取消」时焦点先落到按钮上，
-                // 立即提交会把「取消」也当成失焦提交掉。延时后在 WM_TIMER 里再看焦点在哪。
                 SetTimer(hwnd, kRenameBlurTimer, 60, nullptr);
                 return TRUE;
             }
-            if ((id == IDC_RENAME_OK || id == IDC_RENAME_CANCEL) && HIWORD(wp) == BN_KILLFOCUS)
+            if ((id == IDC_RENAME_OK || id == IDC_RENAME_CANCEL) && code == BN_KILLFOCUS)
             {
-                // 焦点从改名按钮上移走：若仍处于改名中，同样走延迟判断（回到输入框则继续改名）
                 if (g_name_edit)
                     SetTimer(hwnd, kRenameBlurTimer, 60, nullptr);
                 return TRUE;
             }
-            // 设备列表：换行时同步 上移 / 下移 的可用性，并把详情面板切到该设备
-            if (id == IDC_DEVLIST && HIWORD(wp) == LBN_SELCHANGE)
-            {
-                HWND hList = GetDlgItem(hwnd, IDC_DEVLIST);
-                const int sel = (int)SendMessageW(hList, LB_GETCURSEL, 0, 0);
-                EnableWindow(GetDlgItem(hwnd, IDC_UP), sel > 0);
-                EnableWindow(GetDlgItem(hwnd, IDC_DOWN), sel >= 0 && sel < kDeviceCount - 1);
-                if (self && sel >= 0)
-                {
-                    g_cur_dev = self->DlgOrderAt(sel);
-                    UpdateDetailHeader(hwnd);
-                    SyncDetailVisible(hwnd);
-                }
-                return TRUE;
-            }
-            // 页签：外观 / 刷新策略
-            if ((id == IDC_TAB_APP || id == IDC_TAB_REF) && HIWORD(wp) == BN_CLICKED)
+            if ((id == IDC_TAB_APP || id == IDC_TAB_REF) && code == BN_CLICKED)
             {
                 const int tab = (id == IDC_TAB_APP) ? 0 : 1;
                 if (g_cur_tab != tab)
                 {
                     g_cur_tab = tab;
                     SyncDetailVisible(hwnd);
+                    InvalidateRect(hwnd, nullptr, TRUE);
                 }
                 return TRUE;
             }
-            if ((id == IDC_UP || id == IDC_DOWN) && HIWORD(wp) == BN_CLICKED)
+            if ((id == IDC_UP || id == IDC_DOWN) && code == BN_CLICKED)
             {
-                const int dev = SelectedDev(hwnd);
-                if (self && dev >= 0)
+                const int dev = g_cur_dev;
+                if (self)
                 {
                     if (id == IDC_UP)
                         self->DlgMoveUp(dev);
                     else
                         self->DlgMoveDown(dev);
-                    RebuildDevList(hwnd, dev);
+                    RefreshDeviceList(hwnd);
                 }
                 SetFocus(GetDlgItem(hwnd, IDC_DEVLIST));
                 return TRUE;
             }
-            if (id == IDC_RENAME && HIWORD(wp) == BN_CLICKED)
+            if (id == IDC_RENAME && code == BN_CLICKED)
             {
                 BeginRename(hwnd);
                 return TRUE;
             }
-            if (id == IDC_RENAME_OK && HIWORD(wp) == BN_CLICKED)
+            if (id == IDC_RENAME_OK && code == BN_CLICKED)
             {
                 EndRename(hwnd, true);
                 return TRUE;
             }
-            if (id == IDC_RENAME_CANCEL && HIWORD(wp) == BN_CLICKED)
+            if (id == IDC_RENAME_CANCEL && code == BN_CLICKED)
             {
                 EndRename(hwnd, false);
                 return TRUE;
             }
             if (id == IDC_RESET)
             {
-                // 一键还原：勾选、显示顺序、刷新策略、外观、文案全部回到出厂值（仍待确定 / 应用）
-                if (self)
+                if (code == BN_CLICKED)
                 {
-                    EndRename(hwnd, false);
-                    self->DlgRestoreDefault();
-                    DeviceStyle styles[kDeviceCount]; // 默认构造即出厂外观
-                    FillAdvancedFields(hwnd, RefreshConfig{}, LayoutConfig{}, styles, TextConfig{});
-                    UpdateDetailHeader(hwnd);
-                    SyncDetailVisible(hwnd);
-                    RebuildDevList(hwnd, -1);
+                    // “恢复默认”在全局布局卡片里，只重置这张卡片的四项；
+                    // 设备和刷新策略各自用自己的“设备恢复默认”。
+                    if (MessageBoxW(hwnd,
+                                    L"确定要恢复全局布局的默认设置吗？",
+                                    L"恢复默认", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK)
+                        ResetLayoutDefaults(hwnd);
+                }
+                return TRUE;
+            }
+            if (id == IDC_DEV_RESET)
+            {
+                if (code == BN_CLICKED && self)
+                {
+                    const int dev = g_cur_dev;
+                    if (dev >= 0 && dev < kDeviceCount)
+                    {
+                        const std::wstring dev_name = g_dlg_names[dev].empty()
+                                                          ? std::wstring(kDefaultDeviceNames[dev])
+                                                          : g_dlg_names[dev];
+                        const std::wstring msg =
+                            std::wstring(L"确定要恢复“") + dev_name +
+                            L"”的设备默认设置吗？";
+                        if (MessageBoxW(hwnd, msg.c_str(), L"设备恢复默认",
+                                        MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK)
+                        {
+                            EndRename(hwnd, false);
+                            ResetDeviceDefaults(hwnd, dev);
+                        }
+                    }
                 }
                 return TRUE;
             }
             switch (id)
             {
             case IDC_APPLY:
-                // 立即保存并刷新显示，对话框保持打开（方便预览效果）
                 EndRename(hwnd, true);
                 if (self && ReadAdvancedFields(hwnd))
                 {
                     self->DlgApply();
                     self->SetOptionChanged(true);
-                    UpdateDetailHeader(hwnd); // 设备名可能已修改：同步标题
                     SyncDetailVisible(hwnd);
-                    InvalidateRect(GetDlgItem(hwnd, IDC_DEVLIST), nullptr, TRUE);
+                    InvalidateRect(hwnd, nullptr, TRUE);
                 }
                 return TRUE;
             case IDC_OK:
@@ -1367,8 +2175,8 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (self)
                 {
                     if (!ReadAdvancedFields(hwnd))
-                        return TRUE; // 输入非法：保持对话框打开
-                    self->DlgApply(); // 写回配置、保存并立即刷新显示
+                        return TRUE;
+                    self->DlgApply();
                     self->SetOptionChanged(true);
                 }
                 {
@@ -1397,11 +2205,10 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
         }
         break;
+
     case WM_TIMER:
         if (wp == kRenameBlurTimer)
         {
-            // 改名输入框失焦后的延迟提交：焦点若落在输入框本身或「确认 / 取消」上，
-            // 还在改名中（按钮点击由 BN_CLICKED 处理），这里不提交。
             KillTimer(hwnd, kRenameBlurTimer);
             if (!g_name_edit)
                 return TRUE;
@@ -1413,6 +2220,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
         }
         break;
+
     case WM_CLOSE:
         {
             HWND p = GetParent(hwnd);
@@ -1436,8 +2244,6 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     HWND parent = (HWND)hParent;
     HINSTANCE hInst = GetModuleHandleW(nullptr);
 
-    // 用内存中的空对话框模板建窗（无控件、无图标）：模板对话框不会回退到系统默认图标，
-    // 与其他插件的选项页一致；控件仍按像素坐标手工创建，最终尺寸由布局计算后设定。
     struct
     {
         DLGTEMPLATE tpl{};
@@ -1445,16 +2251,16 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         WORD cls = 0;
         wchar_t title[16]{};
     } tmpl;
-    tmpl.tpl.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
-    tmpl.tpl.cx = 420;
-    tmpl.tpl.cy = 600;
-    lstrcpynW(tmpl.title, L"显示设置", 16);
+    tmpl.tpl.style = kDlgStyle;
+    tmpl.tpl.cx = 440;
+    tmpl.tpl.cy = 620;
+    lstrcpynW(tmpl.title, L"外设电量显示", 16);
 
     HWND hDlg = CreateDialogIndirectParamW(hInst, &tmpl.tpl, parent, OptionDlgProc, (LPARAM)this);
     if (!hDlg)
         return OR_OPTION_UNCHANGED;
 
-    // 按窗口所在显示器的 DPI 计算布局：字体放大时控件同步放大，文字不会被裁切
+    // 当前显示器 DPI
     {
         UINT dpi = 0;
         if (HMODULE u32 = GetModuleHandleW(L"user32.dll"))
@@ -1472,21 +2278,27 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         g_dpi = dpi ? (int)dpi : 96;
     }
 
-    // Win11 圆角窗口（DWMWA_WINDOW_CORNER_PREFERENCE=33 / DWMWCP_ROUND=2，旧系统失败自动忽略）
+    // Win11 圆角 + 标题栏配色（旧系统失败自动忽略）
     if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll"))
     {
         typedef HRESULT(__stdcall* PFN_DSA)(HWND, DWORD, const void*, DWORD);
         if (auto pDSA = (PFN_DSA)GetProcAddress(dwm, "DwmSetWindowAttribute"))
         {
-            int pref = 2; // DWMWCP_ROUND
+            int pref = 2;
             pDSA(hDlg, 33, &pref, sizeof(pref));
+            COLORREF caption = RGB(238, 245, 255);
+            COLORREF captionText = kInk;
+            COLORREF borderColor = RGB(226, 232, 240);
+            pDSA(hDlg, 35, &caption, sizeof(caption));
+            pDSA(hDlg, 36, &captionText, sizeof(captionText));
+            pDSA(hDlg, 34, &borderColor, sizeof(borderColor));
         }
+        FreeLibrary(dwm);
     }
 
-    // 工作副本：对话框期间所有勾选/排序只改副本，确定才写回
     DlgBegin();
 
-    // 系统 UI 字体（Segoe UI / 微软雅黑），按当前显示器 DPI 取，对话框与所有控件统一设置
+    // 字体：系统字体族 + 几档字号/字重
     NONCLIENTMETRICSW ncm{};
     ncm.cbSize = sizeof(ncm);
     bool got_ncm = false;
@@ -1498,27 +2310,28 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     }
     if (!got_ncm)
         SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
-    HFONT hFont = CreateFontIndirectW(&ncm.lfMessageFont);
-    SendMessageW(hDlg, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-    // 设备列表字体比系统字体大两档，行文字更醒目
-    LOGFONTW lfList = ncm.lfMessageFont;
-    lfList.lfHeight = -S(16);
-    g_list_font = CreateFontIndirectW(&lfList);
+    auto makeFont = [&](int px, int weight, const wchar_t* faceOverride) -> HFONT
+    {
+        LOGFONTW lf = ncm.lfMessageFont;
+        lf.lfHeight = -S(px);
+        lf.lfWeight = weight;
+        if (faceOverride)
+            wcscpy_s(lf.lfFaceName, faceOverride);
+        return CreateFontIndirectW(&lf);
+    };
+    g_font_base = makeFont(13, FW_NORMAL, nullptr);
+    g_font_small = makeFont(12, FW_NORMAL, nullptr);
+    g_font_section = makeFont(13, FW_SEMIBOLD, nullptr);
+    g_font_list = makeFont(14, FW_SEMIBOLD, nullptr);
+    g_font_name = makeFont(22, FW_SEMIBOLD, nullptr);
+    g_font_mono = makeFont(12, FW_BOLD, nullptr);
 
-    // 详情卡标题（设备名）：半粗体、比正文大一号；就地改名时输入框沿用同一字号
-    LOGFONTW lfName = ncm.lfMessageFont;
-    lfName.lfHeight = -S(18);
-    lfName.lfWeight = FW_SEMIBOLD;
-    g_name_font = CreateFontIndirectW(&lfName);
-
-    // 控件位置依赖字体度量，字体建好后再算
-    ComputeLayout(hDlg, hFont);
+    ComputeLayout(hDlg);
     const DlgLayout& L = g_lay;
 
-    // 由客户区尺寸反推整窗尺寸（标题栏/边框由系统计算，不手工留余量）
     RECT wnd{ 0, 0, L.w, L.h };
-    AdjustWindowRectEx(&wnd, WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, FALSE, 0);
+    AdjustWindowRectEx(&wnd, kDlgStyle, FALSE, 0);
     const int W = wnd.right - wnd.left, H = wnd.bottom - wnd.top;
 
     auto mk = [&](UINT id, const wchar_t* text, int x, int y, int w, int h, DWORD style) {
@@ -1527,193 +2340,143 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
                                     x, y, w, h, hDlg, (HMENU)(UINT_PTR)id, hInst, nullptr);
         if (ctrl)
         {
-            SendMessageW(ctrl, WM_SETFONT, (WPARAM)hFont, TRUE);
-            // 自绘按钮的悬停状态需要子类化跟踪
+            SendMessageW(ctrl, WM_SETFONT, (WPARAM)g_font_base, TRUE);
             WNDPROC prev = (WNDPROC)SetWindowLongPtrW(ctrl, GWLP_WNDPROC, (LONG_PTR)BtnProc);
             if (!g_origBtnProc)
                 g_origBtnProc = prev;
         }
         return ctrl;
     };
+    auto mkEdit = [&](UINT id, int x, int y, int w, int h) {
+        HWND ctrl = CreateWindowExW(0, L"EDIT", L"",
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                    x, y, w, h, hDlg, (HMENU)(UINT_PTR)id, hInst, nullptr);
+        if (ctrl)
+        {
+            SendMessageW(ctrl, WM_SETFONT, (WPARAM)g_font_base, TRUE);
+            SendMessageW(ctrl, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                         MAKELPARAM(S(4), S(4)));
+        }
+        return ctrl;
+    };
 
-    // 参数悬停提示：鼠标停在参数名或输入框上显示该参数的含义
-    HWND hTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
-                                WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                                0, 0, 0, 0, hDlg, nullptr, hInst, nullptr);
-    if (hTip)
+    g_hTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+                             WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                             0, 0, 0, 0, hDlg, nullptr, hInst, nullptr);
+    if (g_hTip)
     {
-        SendMessageW(hTip, WM_SETFONT, (WPARAM)hFont, FALSE);
-        SendMessageW(hTip, TTM_SETMAXTIPWIDTH, 0, S(380)); // 超宽自动换行
-        SendMessageW(hTip, TTM_SETDELAYTIME, TTDT_INITIAL, 400);
-        SendMessageW(hTip, TTM_SETDELAYTIME, TTDT_RESHOW, 80);
+        SendMessageW(g_hTip, WM_SETFONT, (WPARAM)g_font_base, FALSE);
+        SendMessageW(g_hTip, TTM_SETMAXTIPWIDTH, 0, S(380));
+        SendMessageW(g_hTip, TTM_SETDELAYTIME, TTDT_INITIAL, 400);
+        SendMessageW(g_hTip, TTM_SETDELAYTIME, TTDT_RESHOW, 80);
     }
     auto addTip = [&](HWND ctl, const wchar_t* text) {
-        if (!hTip || !ctl || !text)
+        if (!g_hTip || !ctl || !text)
             return;
         TOOLINFOW ti{};
-        ti.cbSize = TTTOOLINFOW_V1_SIZE; // 宿主无 v6 清单时是 comctl32 v5，只认 v1 大小
+        ti.cbSize = TTTOOLINFOW_V1_SIZE;
         ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
         ti.hwnd = hDlg;
         ti.uId = (UINT_PTR)ctl;
         ti.lpszText = const_cast<LPWSTR>(text);
-        SendMessageW(hTip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+        SendMessageW(g_hTip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
     };
 
-    // 分组框（系统绘制边框，标签/底色由 WM_CTLCOLORSTATIC 统一）
-    auto mkGroup = [&](const wchar_t* text, int x, int y, int w, int h) {
-        HWND ctrl = CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-                                    x, y, w, h, hDlg, nullptr, hInst, nullptr);
-        if (ctrl)
-            SendMessageW(ctrl, WM_SETFONT, (WPARAM)hFont, TRUE);
-    };
-    // SS_NOTIFY：静态文本默认不接收鼠标消息，接受后提示才能响应悬停。
-    // 标签带 ID 是为了页签切换时能 ShowWindow（同屏只有一份，不按设备重复）。
-    auto mkStatic = [&](UINT id, const wchar_t* text, int x, int y, int w) {
-        HWND ctrl = CreateWindowExW(0, L"STATIC", text,
-                                    WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_NOTIFY,
-                                    x, y, w, L.field_h, hDlg, (HMENU)(UINT_PTR)id, hInst, nullptr);
-        if (ctrl)
-            SendMessageW(ctrl, WM_SETFONT, (WPARAM)hFont, TRUE);
-        return ctrl;
-    };
-    auto mkEdit = [&](UINT id, int x, int y, int w) {
-        HWND ctrl = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
-                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                    x, y, w, L.field_h, hDlg, (HMENU)(UINT_PTR)id, hInst, nullptr);
-        if (ctrl)
-            SendMessageW(ctrl, WM_SETFONT, (WPARAM)hFont, TRUE);
-        return ctrl;
-    };
-    auto mkCheck = [&](UINT id, const wchar_t* text, int x, int y, int w) {
-        HWND ctrl = CreateWindowExW(0, L"BUTTON", text,
-                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                                    x, y, w, L.field_h, hDlg, (HMENU)(UINT_PTR)id, hInst, nullptr);
-        if (ctrl)
-            SendMessageW(ctrl, WM_SETFONT, (WPARAM)hFont, TRUE);
-        return ctrl;
-    };
-
-    const int cx = L.right_x + L.pad;      // 详情卡内容区左边界
-    const int cw = L.right_w - L.pad * 2;  // 详情卡内容区宽度
-
-    // ---------- 左卡片：设备 ----------
-    mkStatic(0, L"设备", L.left_x + L.pad, L.left_cap_y, L.left_content);
+    // 左侧设备栏：自定义窗口类，整块先画到内存位图再一次性 BitBlt。
+    // 不使用原生 LISTBOX / LBS_OWNERDRAWFIXED，鼠标扫过时没有系统列表的闪白。
     {
-        HWND hList = CreateWindowExW(0, L"LISTBOX", nullptr,
-                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP |
-                                         LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY |
-                                         LBS_NOINTEGRALHEIGHT,
-                                     L.list_x, L.list_y, L.list_w, L.list_h,
-                                     hDlg, (HMENU)(UINT_PTR)IDC_DEVLIST, hInst, nullptr);
-        if (hList)
-        {
-            SendMessageW(hList, WM_SETFONT, (WPARAM)g_list_font, TRUE);
-            SendMessageW(hList, LB_SETITEMHEIGHT, 0, L.row_h);
-            g_origListProc = (WNDPROC)SetWindowLongPtrW(hList, GWLP_WNDPROC, (LONG_PTR)ListProc);
-        }
-
-        // 两个并排的排序按钮 + 整行的改名按钮
-        mk(IDC_UP, L"上移", L.list_x, L.updown_y, L.half_w, L.btn_h, BS_OWNERDRAW | WS_TABSTOP);
-        mk(IDC_DOWN, L"下移", L.list_x + L.half_w + S(8), L.updown_y, L.half_w, L.btn_h,
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.style = CS_DBLCLKS;
+        wc.lpfnWndProc = DeviceListProc;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = kDeviceListClass;
+        RegisterClassExW(&wc); // 已注册时返回 0，类本身仍然可用
+        CreateWindowExW(0, kDeviceListClass, L"设备列表", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                        L.list_x, L.list_y, L.list_w, L.list_h, hDlg,
+                        (HMENU)(UINT_PTR)IDC_DEVLIST, hInst, nullptr);
+        mk(IDC_UP, L"上移", L.list_x, L.reorder_y, L.reorder_w, L.reorder_h,
            BS_OWNERDRAW | WS_TABSTOP);
-
-        // 列表下方的提示：全部取消勾选时显示
-        HWND warn = CreateWindowExW(0, L"STATIC", kWarnAllUnchecked, WS_CHILD | SS_LEFT,
-                                    L.hint_x, L.hint_y, L.hint_w, S(38), hDlg,
-                                    (HMENU)(UINT_PTR)IDC_DEVWARN, hInst, nullptr);
-        if (warn)
-            SendMessageW(warn, WM_SETFONT, (WPARAM)hFont, TRUE);
+        mk(IDC_DOWN, L"下移", L.list_x + L.reorder_w + L.reorder_gap, L.reorder_y,
+           L.reorder_w, L.reorder_h, BS_OWNERDRAW | WS_TABSTOP);
     }
 
-    // ---------- 右卡片：标题 + 页签 ----------
+    // 右侧头部与页签
     {
-        HWND nm = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
-                                  cx, L.name_y, cw - L.name_reserve_w - S(10), S(26), hDlg,
-                                  (HMENU)(UINT_PTR)IDC_DETAIL_NAME, hInst, nullptr);
-        if (nm)
-            SendMessageW(nm, WM_SETFONT, (WPARAM)g_name_font, TRUE);
-
-        // 改名就改这个标题，入口放在标题右侧；双击左侧列表行同样可以进入
-        if (HWND rb = mk(IDC_RENAME, L"重命名", L.name_btn_x, L.name_btn_y, L.name_btn_w, L.field_h,
+        if (HWND rb = mk(IDC_RENAME, L"重命名", L.rename_x, L.rename_y, L.rename_w, L.rename_h,
                          BS_OWNERDRAW | WS_TABSTOP))
             addTip(rb, L"改的是任务栏上显示的型号名，双击左侧列表项也可以改名。");
-        // 改名进行中：原位置换成「确认 / 取消」两个按钮（平时隐藏）
-        if (HWND okb = mk(IDC_RENAME_OK, L"确认", L.name_ok_x, L.name_btn_y, L.name_act_w, L.field_h,
-                          BS_OWNERDRAW | WS_TABSTOP))
+        if (HWND okb = mk(IDC_RENAME_OK, L"确认", L.name_ok_x, L.rename_y, L.name_act_w,
+                          L.rename_h, BS_OWNERDRAW | WS_TABSTOP))
         {
             ShowWindow(okb, SW_HIDE);
             addTip(okb, L"保存新的设备名。");
         }
-        if (HWND cb = mk(IDC_RENAME_CANCEL, L"取消", L.name_cancel_x, L.name_btn_y, L.name_act_w,
-                         L.field_h, BS_OWNERDRAW | WS_TABSTOP))
+        if (HWND cb = mk(IDC_RENAME_CANCEL, L"取消", L.name_cancel_x, L.rename_y, L.name_act_w,
+                         L.rename_h, BS_OWNERDRAW | WS_TABSTOP))
         {
             ShowWindow(cb, SW_HIDE);
             addTip(cb, L"放弃改名，保留原设备名。");
         }
-
-        mk(IDC_TAB_APP, L"外观", cx, L.tab_y, L.tab_w, L.tab_h, BS_OWNERDRAW | WS_TABSTOP);
-        mk(IDC_TAB_REF, L"刷新策略", cx + L.tab_w, L.tab_y, L.tab_w, L.tab_h,
+        mk(IDC_TAB_APP, L"外观", L.tab_btn_x[0], L.tab_btn_y, L.tab_btn_w, L.tab_btn_h,
+           BS_OWNERDRAW | WS_TABSTOP);
+        mk(IDC_TAB_REF, L"刷新策略", L.tab_btn_x[1], L.tab_btn_y, L.tab_btn_w, L.tab_btn_h,
            BS_OWNERDRAW | WS_TABSTOP);
     }
 
-    // ---------- 外观页签：数值 2×2（标签一份，输入框按设备各一份叠放） ----------
+    // 外观页：数值 2x2，每台设备一套，只显示当前设备的
     for (int i = 0; i < kNumFieldsCount; ++i)
     {
         const int col = i % 2, row = i / 2;
-        const int lx = cx + (col == 0 ? 0 : L.num_lbl_w[0] + S(6) + L.num_edit_w + L.num_col_gap);
-        const int y = L.body_y + row * L.field_step;
-        HWND lbl = mkStatic(IDC_LBL_NUM0 + i, kNumFields[i].label, lx, y, L.num_lbl_w[col]);
-        addTip(lbl, kNumFields[i].tip);
         for (int dev = 0; dev < kDeviceCount; ++dev)
-            addTip(mkEdit(IDC_NUM0 + dev * kNumFieldsCount + i,
-                          lx + L.num_lbl_w[col] + S(6), y, L.num_edit_w),
-                   kNumFields[i].tip);
+        {
+            HWND e = mkEdit(IDC_NUM0 + dev * kNumFieldsCount + i,
+                            L.num_col_x[col] + L.field_inset,
+                            L.num_field_y[row] + L.field_inset,
+                            L.num_field_w - L.field_inset * 2,
+                            L.field_h - L.field_inset * 2);
+            addTip(e, kNumFields[i].tip);
+        }
     }
 
-    // ---------- 外观页签：电量配色（列 = 高/中/低，行 = 深/浅任务栏） ----------
-    mkStatic(IDC_LBL_CAP_COLOR, kColorCaption, cx, L.cap_color_y, cw);
-    for (int k = 0; k < kColorRowsCount; ++k)
-    {
-        HWND h = CreateWindowExW(0, L"STATIC", kColorRows[k],
-                                 WS_CHILD | WS_VISIBLE | SS_CENTER | SS_CENTERIMAGE,
-                                 cx + L.chip_off[k], L.color_head_y, L.chip_w, L.field_h,
-                                 hDlg, (HMENU)(UINT_PTR)(IDC_LBL_COLORROW0 + k), hInst, nullptr);
-        if (h)
-            SendMessageW(h, WM_SETFONT, (WPARAM)hFont, TRUE);
-    }
+    // 外观页：配色块（dev * 6 + slot）
     for (int r = 0; r < 2; ++r)
     {
-        const int y = L.color_row_y + r * L.field_step;
-        mkStatic(IDC_LBL_COLORHEAD0 + r, kColorHeads[r], cx, y, L.color_lbl_w);
         for (int k = 0; k < kColorRowsCount; ++k)
         {
             const int slot = k * 2 + r;
             for (int dev = 0; dev < kDeviceCount; ++dev)
-                addTip(mk(IDC_COLOR0 + dev * kColorCount + slot, L"", cx + L.chip_off[k], y,
-                          L.chip_w, L.field_h, BS_OWNERDRAW | WS_TABSTOP),
-                       L"点击选择颜色");
+            {
+                HWND chip = mk(IDC_COLOR0 + dev * kColorCount + slot, L"",
+                               L.color_chip_x[k], L.color_row_y[r], L.color_chip_w,
+                               L.color_chip_h, BS_OWNERDRAW | WS_TABSTOP);
+                addTip(chip, L"点击选择颜色");
+            }
         }
     }
 
-    // ---------- 外观页签底部：显示百分号 + 无数据文案 ----------
+    // 外观页：显示百分号开关 + 无数据文案
     for (int dev = 0; dev < kDeviceCount; ++dev)
     {
-        addTip(mkCheck(IDC_SHOWPCT0 + dev, kShowPctLabel, cx, L.pct_y, L.pct_w),
-               L"任务栏双行显示时生效，默认开启。只影响这一台设备。");
+        HWND t = mk(IDC_SHOWPCT0 + dev, kShowPctLabel, L.showpct_x, L.showpct_y,
+                    L.showpct_w, L.showpct_h, BS_OWNERDRAW | WS_TABSTOP);
+        addTip(t, L"任务栏双行显示时生效，默认开启。只影响这一台设备。");
     }
     {
-        const int nx = cx + L.pct_w + S(18);
-        mkStatic(IDC_LBL_NOREAD, kNoReadLabel, nx, L.pct_y, L.noread_lbl_w);
         for (int dev = 0; dev < kDeviceCount; ++dev)
         {
-            HWND ne = mkEdit(IDC_NOREAD0 + dev, nx + L.noread_lbl_w + S(6), L.pct_y,
-                             L.noread_edit_w);
-            if (ne)
-                SendMessageW(ne, EM_SETLIMITTEXT, (WPARAM)kNoReadMax, 0);
+            HWND e = mkEdit(IDC_NOREAD0 + dev, L.noread_field_x + L.field_inset,
+                            L.noread_field_y + L.field_inset,
+                            L.noread_field_w - L.field_inset * 2,
+                            L.noread_field_h - L.field_inset * 2);
+            SendMessageW(e, EM_SETLIMITTEXT, (WPARAM)kNoReadMax, 0);
         }
+        mk(IDC_DEV_RESET, L"设备恢复默认", L.devreset_x, L.devreset_y,
+           L.devreset_w, L.devreset_h, BS_OWNERDRAW | WS_TABSTOP);
     }
 
-    // ---------- 刷新策略页签：该设备的各项间隔（2 列） ----------
+    // 刷新策略页
     for (int i = 0; i < kRefFieldsCount; ++i)
     {
         const int dev = kRefFields[i].dev;
@@ -1722,66 +2485,62 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
             if (kRefFields[j].dev == dev)
                 ++idx;
         const int col = idx % 2, row = idx / 2;
-        const int lx = cx + col * (L.ref_lbl_w + S(6) + L.ref_edit_w + L.ref_col_gap);
-        const int y = L.ref_y0 + row * L.field_step;
-        HWND lbl = mkStatic(IDC_LBL_REF0 + i, kRefFields[i].label, lx, y, L.ref_lbl_w);
-        addTip(lbl, kRefFields[i].tip);
-        addTip(mkEdit(IDC_REF0 + i, lx + L.ref_lbl_w + S(6), y, L.ref_edit_w),
-               kRefFields[i].tip);
+        HWND e = mkEdit(IDC_REF0 + i,
+                        L.ref_x[col] + L.field_inset,
+                        L.ref_field_y[row] + L.field_inset,
+                        L.ref_field_w - L.field_inset * 2,
+                        L.field_h - L.field_inset * 2);
+        addTip(e, kRefFields[i].tip);
     }
-    // ---------- 底部：全局布局（所有设备共用） ----------
+
+    // 底部全局布局
+    for (int i = 0; i < kLayoutFieldsCount; ++i)
     {
-        const int y = L.global_y + (L.global_h - L.field_h) / 2;
-        mkStatic(IDC_LBL_GLOBAL, L"全局布局", L.g_cap_x, y, L.g_cap_w);
-        for (int i = 0; i < kLayoutFieldsCount; ++i)
-        {
-            HWND lbl = mkStatic(0, kLayoutFields[i].label, L.g_lbl_x[i], y, L.g_lbl_w);
-            HWND ed = mkEdit(IDC_LAY0 + i, L.g_ed_x[i], y, L.g_ed_w);
-            addTip(lbl, kLayoutFields[i].tip);
-            addTip(ed, kLayoutFields[i].tip);
-        }
-        HWND sep = mkCheck(IDC_SHOW_SEP, kShowSepLabel, L.g_chk_x, y, L.g_chk_w);
+        HWND e = mkEdit(IDC_LAY0 + i, L.g_ed_x[i] + L.field_inset,
+                        L.g_field_y + L.field_inset, L.g_ed_w - L.field_inset * 2,
+                        L.field_h - L.field_inset * 2);
+        addTip(e, kLayoutFields[i].tip);
+    }
+    {
+        HWND sep = mk(IDC_SHOW_SEP, kShowSepLabel, L.g_tog_x[0], L.g_tog_y,
+                      L.g_tog_w[0], L.g_tog_h, BS_OWNERDRAW | WS_TABSTOP);
         addTip(sep, L"关闭后设备之间只保留间距，不画竖线。所有设备共用。");
-        HWND dbl = mkCheck(IDC_DBLCLICK_OPEN, kDblClickLabel, L.g_chk2_x, y, L.g_chk2_w);
+        HWND dbl = mk(IDC_DBLCLICK_OPEN, kDblClickLabel, L.g_tog_x[1], L.g_tog_y,
+                      L.g_tog_w[1], L.g_tog_h, BS_OWNERDRAW | WS_TABSTOP);
         addTip(dbl, L"开启后双击任务栏上的电量区域可直接打开本显示设置。");
+        mk(IDC_RESET, L"恢复默认", L.g_reset_x, L.g_reset_y,
+           L.g_reset_w, L.g_reset_h, BS_OWNERDRAW | WS_TABSTOP);
     }
 
     FillAdvancedFields(hDlg);
 
-    // 默认选中列表第一台设备，详情面板跟随
     g_cur_dev = DlgOrderAt(0);
     g_cur_tab = 0;
-    UpdateDetailHeader(hDlg);
+    g_hover_btn = nullptr;
+    g_hover_row = -1;
     SyncDetailVisible(hDlg);
-    RebuildDevList(hDlg, g_cur_dev);
+    RefreshDeviceList(hDlg);
 
-    // 底部：左侧恢复默认（连同顺序、勾选一起还原），右侧确定 / 应用 / 取消
-    const int btnGap = S(8);
-    const int footX = L.w - L.margin - L.btn_action_w;
-    mk(IDC_RESET, L"恢复默认", L.margin, L.bottom_y, L.btn_w, L.btn_h, BS_OWNERDRAW);
-    mk(IDC_OK, L"确定", footX - (L.btn_action_w + btnGap) * 2, L.bottom_y, L.btn_action_w, L.btn_h,
-       BS_OWNERDRAW | BS_DEFPUSHBUTTON);
-    mk(IDC_APPLY, L"应用", footX - (L.btn_action_w + btnGap), L.bottom_y, L.btn_action_w, L.btn_h,
-       BS_OWNERDRAW);
-    mk(IDC_CANCEL, L"取消", footX, L.bottom_y, L.btn_action_w, L.btn_h, BS_OWNERDRAW);
-
-    g_hover_btn = nullptr; // 悬停状态复位（自绘悬停态）
+    // 底部按钮
+    mk(IDC_OK, L"确定", L.btn_ok_x, L.btn_y, L.btn_ok_w, L.btn_h,
+       BS_OWNERDRAW | WS_TABSTOP);
+    mk(IDC_APPLY, L"应用", L.btn_apply_x, L.btn_y, L.btn_apply_w, L.btn_h,
+       BS_OWNERDRAW | WS_TABSTOP);
+    mk(IDC_CANCEL, L"取消", L.btn_cancel_x, L.btn_y, L.btn_cancel_w, L.btn_h,
+       BS_OWNERDRAW | WS_TABSTOP);
 
     m_option_changed = false;
     if (parent)
         EnableWindow(parent, FALSE);
 
-    // 屏幕工作区居中（不依赖父窗口位置，避免对话框被摆到屏幕外）
     RECT wa{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    int x = wa.left + ((wa.right - wa.left) - W) / 2;
-    int y = wa.top + ((wa.bottom - wa.top) - H) / 2;
-    // 模板尺寸以对话框单位计，这里按像素设定精确窗口尺寸后显示
+    const int x = wa.left + ((wa.right - wa.left) - W) / 2;
+    const int y = wa.top + ((wa.bottom - wa.top) - H) / 2;
     SetWindowPos(hDlg, nullptr, x, y, W, H, SWP_NOZORDER | SWP_SHOWWINDOW);
+    InvalidateRect(hDlg, nullptr, TRUE);
     UpdateWindow(hDlg);
 
-    // 模态消息循环：取本线程所有消息（子控件消息也在此队列），
-    // 子控件导航交给 IsDialogMessage（Tab 切换、回车确认、Esc 取消），对话框销毁即退出。
     MSG msg;
     int gm = -1;
     while ((gm = (int)GetMessageW(&msg, nullptr, 0, 0)) > 0)
@@ -1794,32 +2553,24 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         if (!IsWindow(hDlg))
             break;
     }
-    // gm == 0：收到 WM_QUIT（主程序退出中）；gm == -1：GetMessage 出错。
-    // 这两条路径循环提前结束，对话框可能尚未销毁，兜底 Destroy 防句柄泄漏。
     if (IsWindow(hDlg))
         DestroyWindow(hDlg);
-
-    // 取消 / 叉掉：丢弃工作副本，不写回配置（任务栏不受影响）
 
     if (parent)
     {
         EnableWindow(parent, TRUE);
-        SetForegroundWindow(parent); // 关闭后把前台还给父窗口，避免焦点跳到其他应用
+        SetForegroundWindow(parent);
     }
     if (gm == 0)
-        PostQuitMessage((int)msg.wParam); // 透传收到的 WM_QUIT，主程序的退出流程得以继续
+        PostQuitMessage((int)msg.wParam);
 
-    DeleteObject(hFont);
-    if (g_name_font)
-    {
-        DeleteObject(g_name_font);
-        g_name_font = nullptr;
-    }
-    if (g_list_font)
-    {
-        DeleteObject(g_list_font);
-        g_list_font = nullptr;
-    }
+    DeleteObject(g_font_base);
+    DeleteObject(g_font_small);
+    DeleteObject(g_font_section);
+    DeleteObject(g_font_list);
+    DeleteObject(g_font_name);
+    DeleteObject(g_font_mono);
+    g_font_base = g_font_small = g_font_section = g_font_list = nullptr;
+    g_font_name = g_font_mono = nullptr;
     return m_option_changed ? OR_OPTION_CHANGED : OR_OPTION_UNCHANGED;
 }
-
