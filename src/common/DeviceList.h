@@ -18,7 +18,7 @@ constexpr int kDefaultOrder[] = { 0, 1, 2, 3, 4 };
 // 索引 2 与 4 是两只迈从鼠标（A5 Ultra 走经典协议、K5 Ultra 走 0x4D 新协议），
 // 各自一条任务栏条目；只插一只时另一只显示 --，可在设置里取消勾选。
 constexpr const wchar_t* kDefaultDeviceNames[] = {
-    L"DS5", L"GAMESIR G7 Pro", L"MCHOSE A5 Ultra", L"MCHOSE G87", L"MCHOSE K5 Ultra"
+    L"DualSense", L"GAMESIR G7 Pro", L"MCHOSE A5 Ultra", L"MCHOSE G87", L"MCHOSE K5 Ultra"
 };
 
 // 默认勾选状态：只默认显示 DS5，其余设备默认不勾选

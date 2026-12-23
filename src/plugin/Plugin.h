@@ -27,8 +27,8 @@ static_assert(kDeviceCount == 5, "新增设备时同步 Plugin 的 m_readers 与
 // 避免每帧深拷贝 DeviceDisplay 里的字符串。
 struct DisplaySnapshot
 {
-    std::wstring value_text = L"DS5: --% | GAMESIR G7 Pro: --% | MCHOSE A5 Ultra: --% | MCHOSE G87: --% | MCHOSE K5 Ultra: --%";
-    std::wstring sample_text = L"DS5: 100%\u26A1 | GAMESIR G7 Pro: \u25AE\u25AE\u25AE\u25AE\u26A1 | MCHOSE A5 Ultra: 100%\u26A1 | MCHOSE G87: 100%\u26A1 | MCHOSE K5 Ultra: 100%\u26A1";
+    std::wstring value_text = L"DualSense: --% | GAMESIR G7 Pro: --% | MCHOSE A5 Ultra: --% | MCHOSE G87: --% | MCHOSE K5 Ultra: --%";
+    std::wstring sample_text = L"DualSense: 100%\u26A1 | GAMESIR G7 Pro: \u25AE\u25AE\u25AE\u25AE\u26A1 | MCHOSE A5 Ultra: 100%\u26A1 | MCHOSE G87: 100%\u26A1 | MCHOSE K5 Ultra: 100%\u26A1";
     std::wstring tooltip;
     DeviceDisplay display[kDeviceCount];
     int display_count = 0;

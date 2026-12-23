@@ -646,16 +646,13 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     const int g_ed_w = Max2(S(48), MeasureText(hdc, g_font_base, L"86400") + S(18));
     const int g_tog_w0 = MeasureText(hdc, g_font_base, kShowSepLabel) + S(10) + S(36);
     const int g_tog_w1 = MeasureText(hdc, g_font_base, kDblClickLabel) + S(10) + S(36);
-    const int g_reset_w = Max2(S(84), MeasureText(hdc, g_font_base, L"恢复默认") + S(20));
-    const int g_gap_cap = S(compact ? 10 : 14);
-    const int g_gap_field = S(compact ? 12 : 16);
-    const int g_gap_tog = S(compact ? 10 : 14);
-    const int g_gap_reset = S(compact ? 10 : 14);
-    const int bottom_need = L.bottom_pad + g_cap_w + g_gap_cap +
-                            (g_lbl_w + S(6) + g_ed_w) + g_gap_field +
-                            (g_lbl_w + S(6) + g_ed_w) + g_gap_field +
-                            g_tog_w0 + g_gap_tog + g_tog_w1 + g_gap_reset +
-                            g_reset_w + L.bottom_pad;
+    const int g_reset_w = Max2(S(96), MeasureText(hdc, g_font_base, L"全部恢复默认") + S(24));
+    // 底部全局布局行：标题 + 两组数值 + 两个开关共 5 组，等间距铺满整张卡片
+    const int g_gap_min = S(compact ? 12 : 16);
+    const int g_need = 2 * L.bottom_pad + g_cap_w +
+                       (g_lbl_w + S(6) + g_ed_w) * 2 + g_tog_w0 + g_tog_w1 +
+                       4 * g_gap_min;
+    const int bottom_need = g_need;
     const int left_pad = S(compact ? 18 : 20);
     int max_list_name = 0;
     for (int i = 0; i < kDeviceCount; ++i)
@@ -858,28 +855,35 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.g_cap_w = g_cap_w;
     L.g_lbl_w = g_lbl_w;
     L.g_ed_w = g_ed_w;
-    int gx = L.g_cap_x + g_cap_w + g_gap_cap;
+    // 5 组内容在卡片内左右留白相等、相邻间距相等（把多余宽度均分到 4 个间隙）
+    const int g_field_w = g_lbl_w + S(6) + g_ed_w;
+    const int g_total = g_cap_w + g_field_w * kLayoutFieldsCount + g_tog_w0 + g_tog_w1;
+    const int g_inner = L.bottom_w - 2 * L.bottom_pad;
+    int g_gap = (g_inner - g_total) / 4;
+    if (g_gap < g_gap_min)
+        g_gap = g_gap_min;
+    L.g_tog_w[0] = g_tog_w0;
+    L.g_tog_w[1] = g_tog_w1;
+    L.g_tog_h = Max2(L.field_h, S(24));
+    L.g_tog_y = L.bottom_y + (L.bottom_h - L.g_tog_h) / 2;
+    int gx = L.g_cap_x + g_cap_w + g_gap;
     for (int i = 0; i < kLayoutFieldsCount; ++i)
     {
         L.g_lbl_x[i] = gx;
         L.g_ed_x[i] = gx + g_lbl_w + S(6);
-        gx = L.g_ed_x[i] + g_ed_w + g_gap_field;
+        gx = L.g_ed_x[i] + g_ed_w + g_gap;
     }
-    L.g_tog_w[0] = g_tog_w0;
-    L.g_tog_w[1] = g_tog_w1;
     L.g_tog_x[0] = gx;
-    gx += g_tog_w0 + g_gap_tog;
-    L.g_tog_x[1] = gx;
-    L.g_tog_h = Max2(L.field_h, S(24));
-    L.g_tog_y = L.bottom_y + (L.bottom_h - L.g_tog_h) / 2;
-    L.g_reset_w = g_reset_w;
-    L.g_reset_h = Max2(S(28), thBase + S(14));
-    L.g_reset_x = L.bottom_x + L.bottom_w - L.bottom_pad - L.g_reset_w;
-    L.g_reset_y = L.bottom_y + (L.bottom_h - L.g_reset_h) / 2;
+    L.g_tog_x[1] = gx + g_tog_w0 + g_gap;
 
     // ---- 底部按钮 ----
     L.btn_h = Max2(S(compact ? 32 : 34), thBase + S(16));
     L.btn_y = L.bottom_y + L.bottom_h + S(compact ? 12 : 14);
+    // “全部恢复默认”放在底部按钮行最左侧，和右侧的应用 / 取消 / 确定同高
+    L.g_reset_w = g_reset_w;
+    L.g_reset_h = L.btn_h;
+    L.g_reset_x = L.margin;
+    L.g_reset_y = L.btn_y;
     const int btn_gap = S(8);
     L.btn_ok_w = Max2(S(compact ? 76 : 84), MeasureText(hdc, g_font_base, L"确定") + S(32));
     L.btn_apply_w = Max2(S(68), MeasureText(hdc, g_font_base, L"应用") + S(28));
@@ -1972,13 +1976,19 @@ UINT FieldAtPoint(HWND hDlg, POINT pt)
     return 0;
 }
 
-void ResetLayoutDefaults(HWND hDlg)
+// 全局恢复默认：勾选、顺序、名称、外观配色、刷新策略和全局布局全部回到出厂值。
+// 只改对话框里的工作副本（Plugin 的勾选/顺序副本 + 各输入控件），点「应用 / 确定」
+// 才会写回配置并刷新任务栏；点「取消」直接丢弃，所以这里不需要再弹确认框。
+void ResetAllDefaults(HWND hDlg, Plugin* self)
 {
-    const LayoutConfig d;
-    for (int i = 0; i < kLayoutFieldsCount; ++i)
-        SetIntText(GetDlgItem(hDlg, IDC_LAY0 + i), d.*kLayoutFields[i].member);
-    SetToggleState(GetDlgItem(hDlg, IDC_SHOW_SEP), d.show_sep);
-    SetToggleState(GetDlgItem(hDlg, IDC_DBLCLICK_OPEN), d.dblclick_open);
+    if (!self)
+        return;
+    self->DlgRestoreDefault();
+
+    DeviceStyle styles[kDeviceCount]; // 默认构造即出厂外观
+    FillAdvancedFields(hDlg, RefreshConfig{}, LayoutConfig{}, styles, TextConfig{});
+    SyncDetailVisible(hDlg);
+    RefreshDeviceList(hDlg);
     InvalidateRect(hDlg, nullptr, FALSE);
 }
 
@@ -2186,7 +2196,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 // 清掉整个按钮矩形：圆角外漏出的底图必须和父窗口完全一致。
                 // 底部按钮在渐变上，其余操作都在白色卡片里。
                 const bool footer_button =
-                    (id == IDC_OK || id == IDC_APPLY || id == IDC_CANCEL);
+                    (id == IDC_OK || id == IDC_APPLY || id == IDC_CANCEL || id == IDC_RESET);
                 if (footer_button)
                 {
                     RECT wr{};
@@ -2340,14 +2350,10 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             if (id == IDC_RESET)
             {
-                if (code == BN_CLICKED)
+                if (code == BN_CLICKED && self)
                 {
-                    // “恢复默认”在全局布局卡片里，只重置这张卡片的四项；
-                    // 设备和刷新策略各自用自己的“本设备恢复默认”。
-                    if (MessageBoxW(hwnd,
-                                    L"确定要恢复全局布局的默认设置吗？",
-                                    L"恢复默认", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK)
-                        ResetLayoutDefaults(hwnd);
+                    EndRename(hwnd, false);
+                    ResetAllDefaults(hwnd, self);
                 }
                 return TRUE;
             }
@@ -2730,8 +2736,10 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         HWND dbl = mk(IDC_DBLCLICK_OPEN, kDblClickLabel, L.g_tog_x[1], L.g_tog_y,
                       L.g_tog_w[1], L.g_tog_h, BS_OWNERDRAW | WS_TABSTOP);
         addTip(dbl, L"开启后双击任务栏上的电量区域可直接打开本显示设置。");
-        mk(IDC_RESET, L"恢复默认", L.g_reset_x, L.g_reset_y,
+        mk(IDC_RESET, L"全部恢复默认", L.g_reset_x, L.g_reset_y,
            L.g_reset_w, L.g_reset_h, BS_OWNERDRAW | WS_TABSTOP);
+        addTip(GetDlgItem(hDlg, IDC_RESET),
+               L"把所有设置（设备勾选与顺序、名称、外观配色、刷新策略和全局布局）恢复为默认值。");
     }
 
     FillAdvancedFields(hDlg);
