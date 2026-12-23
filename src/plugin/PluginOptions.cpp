@@ -66,6 +66,7 @@ const COLORREF kAccentSoft = RGB(234, 242, 255); // #EAF2FF
 const COLORREF kLine = RGB(226, 232, 240);      // #E2E8F0
 const COLORREF kFieldBg = RGB(248, 250, 252);   // #F8FAFC
 const COLORREF kInputBorder = RGB(213, 222, 235);
+const COLORREF kDialogBg = RGB(243, 246, 251);  // 统一的浅灰蓝窗口底色
 const COLORREF kWarm = RGB(180, 83, 9);
 constexpr DWORD kDlgStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | WS_CLIPCHILDREN;
 constexpr const wchar_t* kDeviceListClass = L"PeripheralBattery.DeviceList";
@@ -433,7 +434,7 @@ void DrawSwitch(HDC dc, int x, int y, int w, int h, bool on)
     g.DrawEllipse(&knob_edge, kx + 0.5f, ky + 0.5f, d - 1.0f, d - 1.0f);
 }
 
-// 底部按钮在渐变背景上，不是白色卡片里。WS_CLIPCHILDREN 下必须自己把
+// 底部按钮在窗口底色上，不是白色卡片里。WS_CLIPCHILDREN 下必须自己把
 // 按钮圆角外侧的底图补回来，否则会留下上一次按钮状态的方形残色。
 void PaintFooterBackdrop(HDC dc, int w, int h, int offset_x, int offset_y)
 {
@@ -443,13 +444,8 @@ void PaintFooterBackdrop(HDC dc, int w, int h, int offset_x, int offset_y)
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
     g.TranslateTransform((Gdiplus::REAL)offset_x, (Gdiplus::REAL)offset_y);
-    Gdiplus::LinearGradientBrush bg(Gdiplus::RectF(0, 0, (float)w, (float)h),
-                                    Gp(RGB(235, 244, 255)), Gp(RGB(249, 251, 255)), 35.0f);
+    Gdiplus::SolidBrush bg(Gp(kDialogBg));
     g.FillRectangle(&bg, 0, 0, w, h);
-    Gdiplus::SolidBrush blob1(Gdiplus::Color(70, 191, 219, 254));
-    g.FillEllipse(&blob1, (float)w - S(230), (float)-S(140), (float)S(360), (float)S(360));
-    Gdiplus::SolidBrush blob2(Gdiplus::Color(55, 221, 214, 254));
-    g.FillEllipse(&blob2, (float)-S(150), (float)h - S(170), (float)S(340), (float)S(340));
 }
 
 void DrawFieldBox(HDC dc, int x, int y, int w, int h, bool focused)
@@ -1077,13 +1073,9 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
 
-        Gdiplus::LinearGradientBrush bg(Gdiplus::RectF(0, 0, (float)w, (float)h),
-                                        Gp(RGB(235, 244, 255)), Gp(RGB(249, 251, 255)), 35.0f);
+        // 纯色浅灰蓝底：原来的 35° 渐变 + 两团半透明圆斑会让背景显花。
+        Gdiplus::SolidBrush bg(Gp(kDialogBg));
         g.FillRectangle(&bg, 0, 0, w, h);
-        Gdiplus::SolidBrush blob1(Gdiplus::Color(70, 191, 219, 254));
-        g.FillEllipse(&blob1, (float)w - S(230), (float)-S(140), (float)S(360), (float)S(360));
-        Gdiplus::SolidBrush blob2(Gdiplus::Color(55, 221, 214, 254));
-        g.FillEllipse(&blob2, (float)-S(150), (float)h - S(170), (float)S(340), (float)S(340));
 
         DrawCard(g, L.left_x, L.left_y, L.left_w, L.left_h, S(16), true);
         DrawCard(g, L.right_x, L.right_y, L.right_w, L.right_h, S(16), true);

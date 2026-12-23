@@ -15,7 +15,7 @@
 // ============================================================
 #define PB_VERSION_MAJOR 0
 #define PB_VERSION_MINOR 1
-#define PB_VERSION_PATCH 8
-#define PB_VERSION_STRING "0.1.8"
+#define PB_VERSION_PATCH 9
+#define PB_VERSION_STRING "0.1.9"
 
 #endif // PB_VERSION_H
