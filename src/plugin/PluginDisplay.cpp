@@ -9,7 +9,7 @@
 // 全部取消勾选：条目不能真的消失，否则任务栏上没有点击区域，右键进不来设置
 static const wchar_t* const kPlaceholderText = L"外设电量";
 static const wchar_t* const kPlaceholderTip =
-    L"所有设备都未勾选，电量暂不显示。\n右键打开「显示设置」重新勾选。";
+    L"所有设备都已关闭，电量暂不显示。\n右键打开「显示设置」重新开启。";
 
 // 显示状态的短临界区：写侧 RefreshDisplay 发布、读侧各 Accessor 取副本
 namespace {

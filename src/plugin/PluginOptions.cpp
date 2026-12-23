@@ -1003,14 +1003,14 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
     DrawTextIn(dc, g_font_section, kInk, L.list_x, L.left_title_y, L.list_w, S(24),
                L"设备", DT_LEFT | DT_TOP | DT_SINGLELINE);
     DrawTextIn(dc, g_font_small, kMuted, L.list_x, L.left_sub_y, L.list_w, S(20),
-               L"勾选后显示在任务栏", DT_LEFT | DT_TOP | DT_SINGLELINE);
+               L"开启后显示在任务栏", DT_LEFT | DT_TOP | DT_SINGLELINE);
 
     bool any = false;
     for (int d = 0; d < kDeviceCount; ++d)
         any = any || self->DlgShowFor(d);
     DrawTextIn(dc, g_font_small, any ? kMuted : kWarm, L.list_x, L.hint_y, L.list_w, L.hint_h,
                any ? L"选择设备后在右侧编辑"
-                   : L"全部未勾选，任务栏只显示占位项",
+                   : L"全部已关闭，任务栏只显示占位项",
                DT_LEFT | DT_TOP | DT_WORDBREAK);
 
     // 右侧设备标题、类别、重命名框
@@ -1978,7 +1978,7 @@ UINT FieldAtPoint(HWND hDlg, POINT pt)
 
 // 全局恢复默认：勾选、顺序、名称、外观配色、刷新策略和全局布局全部回到出厂值。
 // 只改对话框里的工作副本（Plugin 的勾选/顺序副本 + 各输入控件），点「应用 / 确定」
-// 才会写回配置并刷新任务栏；点「取消」直接丢弃，所以这里不需要再弹确认框。
+// 才会写回配置并刷新任务栏；点「取消」直接丢弃。调用前已弹确认框防误触。
 void ResetAllDefaults(HWND hDlg, Plugin* self)
 {
     if (!self)
@@ -2352,8 +2352,15 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 if (code == BN_CLICKED && self)
                 {
-                    EndRename(hwnd, false);
-                    ResetAllDefaults(hwnd, self);
+                    // 还原范围是全部设置，误点代价大，保留二次确认
+                    if (MessageBoxW(hwnd,
+                                    L"确定要把所有设置恢复为默认值吗？",
+                                    L"全部恢复默认",
+                                    MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK)
+                    {
+                        EndRename(hwnd, false);
+                        ResetAllDefaults(hwnd, self);
+                    }
                 }
                 return TRUE;
             }
@@ -2739,7 +2746,7 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         mk(IDC_RESET, L"全部恢复默认", L.g_reset_x, L.g_reset_y,
            L.g_reset_w, L.g_reset_h, BS_OWNERDRAW | WS_TABSTOP);
         addTip(GetDlgItem(hDlg, IDC_RESET),
-               L"把所有设置（设备勾选与顺序、名称、外观配色、刷新策略和全局布局）恢复为默认值。");
+               L"把所有设置（设备开关与顺序、名称、外观配色、刷新策略和全局布局）恢复为默认值。");
     }
 
     FillAdvancedFields(hDlg);
