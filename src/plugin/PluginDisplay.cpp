@@ -46,6 +46,7 @@ static std::wstring K5BoardShortName(const std::wstring names[3], int index)
 void Plugin::RefreshDisplay()
 {
     const TextConfig tc = PluginConfig::Instance().Text();
+    const LayoutConfig layout = PluginConfig::Instance().Layout();
     auto next = std::make_shared<DisplaySnapshot>();
     next->value_text.clear();
     next->sample_text.clear();
@@ -105,7 +106,9 @@ void Plugin::RefreshDisplay()
         if (dev == 4 && live && board.index >= 0)
         {
             tip += L"  板载：" + K5BoardShortName(board.names, board.index) +
-                   L"（双击切换；也可在显示设置 → 板载配置 里选）\n";
+                   (layout.k5_dblclick_cycle
+                        ? L"（双击切换；也可在显示设置 → 板载配置 里选）\n"
+                        : L"（可在显示设置 → 板载配置 里切换）\n");
         }
     }
     if (!tip.empty())

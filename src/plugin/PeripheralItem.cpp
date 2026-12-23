@@ -129,17 +129,15 @@ bool PeripheralItem::HitK5(int x, int y) const
 
 int PeripheralItem::OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag)
 {
-    // K5 Ultra 电量段是板载配置的快捷开关：双击循环下一套。
+    // K5 Ultra 电量段是板载配置的快捷开关：开关开启时双击循环下一套。
     // （完整的三套板载选择在「显示设置 → 板载配置」页里）
     // 其它区域双击：按全局设置打开「显示设置」。
     // 返回非 0 表示事件已处理，宿主不再做默认响应（如切换任务栏条目等）。
-    if (HitK5(x, y))
+    if (HitK5(x, y) && type == MT_DBCLICKED &&
+        PluginConfig::Instance().Layout().k5_dblclick_cycle)
     {
-        if (type == MT_DBCLICKED)
-        {
-            Plugin::Instance().RequestK5BoardCycle();
-            return 1;
-        }
+        Plugin::Instance().RequestK5BoardCycle();
+        return 1;
     }
     if (type == MT_DBCLICKED && PluginConfig::Instance().Layout().dblclick_open)
     {

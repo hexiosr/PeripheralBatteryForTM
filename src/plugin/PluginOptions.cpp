@@ -45,6 +45,7 @@ constexpr UINT IDC_NUM0 = 880;      // 880..899：外观数值 dev*4 + i
 constexpr UINT IDC_NOREAD0 = 910;   // 910..914：无数据时显示的文本
 constexpr UINT IDC_SHOW_SEP = 916;
 constexpr UINT IDC_DBLCLICK_OPEN = 917;
+constexpr UINT IDC_K5_DBLCLICK_CYCLE = 918;
 constexpr UINT IDC_SHOWPCT0 = 920;  // 920..924：显示百分号
 constexpr UINT IDC_LAY0 = 930;      // 930..931：设备间距 / 左右边距
 constexpr UINT IDC_COLOR0 = 950;    // 950..979：外观配色 dev*6 + slot
@@ -134,6 +135,7 @@ struct DlgLayout
     // 板载配置页（K5 Ultra）
     int board_title_y = 0, board_sub_y = 0, board_card_y = 0, board_card_h = 0;
     int board_row_y[3] = {}, board_row_h = 0, board_row_gap = 0, board_row_x = 0, board_row_w = 0;
+    int board_toggle_x = 0, board_toggle_y = 0, board_toggle_w = 0, board_toggle_h = 0;
     int board_hint_y = 0, board_hint_h = 0;
 
     // 底部全局布局
@@ -253,6 +255,7 @@ const wchar_t* const kColorRows[3] = { L"高电量", L"中电量", L"低电量" 
 const wchar_t* const kColorHeads[2] = { L"深色任务栏", L"浅色任务栏" };
 const wchar_t* const kShowSepLabel = L"显示设备分隔线";
 const wchar_t* const kDblClickLabel = L"双击打开显示设置";
+const wchar_t* const kK5DblClickLabel = L"双击 K5 Ultra 电量段切换板载";
 const wchar_t* const kShowPctLabel = L"显示百分号";
 const wchar_t* const kNoReadLabel = L"无数据时显示";
 const wchar_t* const kRefCalloutTitle = L"什么时候会查询电量";
@@ -261,7 +264,7 @@ const wchar_t* const kRefCalloutBody =
 const wchar_t* const kBoardHint =
     L"一次只能启用一套：打开另一个开关，当前这套会自动关闭。"
     L"切换会直接写入鼠标并立即生效，任务栏上 K5 Ultra 后面的 [名称] 会同步更新。"
-    L"也可以在任务栏双击 K5 Ultra 电量段循环切换。";
+    L"\n开启「双击 K5 Ultra 电量段切换板载」后，双击任务栏电量段可循环切换。";
 
 COLORREF DeviceStyle::* const kColorMembers[kColorCount] = {
     &DeviceStyle::green_dark,   &DeviceStyle::green_light,
@@ -851,7 +854,12 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     for (int i = 0; i < kBoardCount; ++i)
         L.board_row_y[i] = by + i * (L.board_row_h + L.board_row_gap);
     L.board_card_h = kBoardCount * L.board_row_h + (kBoardCount - 1) * L.board_row_gap;
-    by += L.board_card_h + S(14);
+    by += L.board_card_h + S(10);
+    L.board_toggle_x = L.content_x;
+    L.board_toggle_y = by;
+    L.board_toggle_w = L.content_w;
+    L.board_toggle_h = Max2(L.field_h, S(28));
+    by += L.board_toggle_h + S(10);
     L.board_hint_y = by;
     L.board_hint_h = MeasureWrappedHeight(hdc, g_font_small, L.content_w, kBoardHint);
     const int board_end = L.board_hint_y + L.board_hint_h + L.right_pad;
@@ -1320,6 +1328,7 @@ void FillAdvancedFields(HWND hDlg, const RefreshConfig& r, const LayoutConfig& l
         SetIntText(GetDlgItem(hDlg, IDC_LAY0 + i), lay.*kLayoutFields[i].member);
     SetToggleState(GetDlgItem(hDlg, IDC_SHOW_SEP), lay.show_sep);
     SetToggleState(GetDlgItem(hDlg, IDC_DBLCLICK_OPEN), lay.dblclick_open);
+    SetToggleState(GetDlgItem(hDlg, IDC_K5_DBLCLICK_CYCLE), lay.k5_dblclick_cycle);
 
     for (int dev = 0; dev < kDeviceCount; ++dev)
     {
@@ -1468,6 +1477,7 @@ void SyncDetailVisible(HWND hDlg)
         show(IDC_REF0 + i, refresh && kRefFields[i].dev == g_cur_dev);
     for (int i = 0; i < kBoardCount; ++i)
         show(IDC_BOARD0 + i, board);
+    show(IDC_K5_DBLCLICK_CYCLE, board);
     if (board)
     {
         for (int i = 0; i < kBoardCount; ++i)
@@ -1566,6 +1576,7 @@ bool ReadAdvancedFields(HWND hDlg)
             return false;
     lay.show_sep = GetToggle(hDlg, IDC_SHOW_SEP);
     lay.dblclick_open = GetToggle(hDlg, IDC_DBLCLICK_OPEN);
+    lay.k5_dblclick_cycle = GetToggle(hDlg, IDC_K5_DBLCLICK_CYCLE);
 
     DeviceStyle styles[kDeviceCount];
     for (int dev = 0; dev < kDeviceCount; ++dev)
@@ -1834,6 +1845,7 @@ LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 bool IsToggleId(UINT id)
 {
     return id == IDC_SHOW_SEP || id == IDC_DBLCLICK_OPEN ||
+           id == IDC_K5_DBLCLICK_CYCLE ||
            (id >= IDC_SHOWPCT0 && id < IDC_SHOWPCT0 + (UINT)kDeviceCount);
 }
 
@@ -2984,6 +2996,8 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         mk(IDC_BOARD0 + i, L"", L.board_row_x, L.board_row_y[i],
            L.board_row_w, L.board_row_h, BS_OWNERDRAW | WS_TABSTOP);
     }
+    mk(IDC_K5_DBLCLICK_CYCLE, kK5DblClickLabel, L.board_toggle_x, L.board_toggle_y,
+       L.board_toggle_w, L.board_toggle_h, BS_OWNERDRAW | WS_TABSTOP);
 
     // 底部全局布局
     for (int i = 0; i < kLayoutFieldsCount; ++i)
