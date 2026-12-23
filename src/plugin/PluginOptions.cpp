@@ -155,6 +155,7 @@ int g_cur_dev = 0;
 int g_cur_tab = 0;
 std::wstring g_board_ui_key;
 bool g_board_ui_key_valid = false;
+int g_board_ui_tries = 0;
 
 HFONT g_font_base = nullptr;
 HFONT g_font_small = nullptr;
@@ -843,8 +844,8 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.board_sub_y = by + thSection + S(2);
     by = L.board_sub_y + thSmall + S(8);
     L.board_card_y = by;
-    L.board_row_h = S(compact ? 42 : 46);
-    L.board_row_gap = S(compact ? 6 : 8);
+    L.board_row_h = S(compact ? 46 : 50);
+    L.board_row_gap = S(compact ? 4 : 4);
     L.board_row_x = L.content_x;
     L.board_row_w = L.content_w;
     for (int i = 0; i < kBoardCount; ++i)
@@ -992,12 +993,14 @@ void DrawApplyToast(HDC dc)
 
 HBRUSH WhiteBrush();
 
-// 板载配置页的三行开关：编号圆点 + 名称 + 右侧 Switch。
+// 板载配置页的三行开关。行样式直接照左侧设备列表：
+// 圆角底色（生效项浅灰蓝底 + 细描边）+ 34px 方块 + 14px 名称 + 36×20 Switch。
 // 三套互斥，只能有一套处于开启状态。
 void DrawBoardRow(const DRAWITEMSTRUCT* dis)
 {
     HDC hdc = dis->hDC;
     const RECT rc = dis->rcItem;
+    const int row_h = rc.bottom - rc.top;
     const int idx = (int)dis->CtlID - (int)IDC_BOARD0;
     const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
     const bool hover = (g_hover_btn == dis->hwndItem) && !disabled;
@@ -1010,54 +1013,54 @@ void DrawBoardRow(const DRAWITEMSTRUCT* dis)
     // 只画圆角内部会把四个角露出来，看起来像灰色残留。
     FillRect(hdc, &rc, WhiteBrush());
 
-    COLORREF fill, border, txt;
-    if (disabled)
-    {
-        fill = RGB(244, 246, 250);
-        border = kLine;
-        txt = kFaint;
-    }
-    else if (on)
-    {
-        fill = kAccentSoft;
-        border = kAccent;
-        txt = kAccentDark;
-    }
-    else
-    {
-        fill = pressed ? RGB(241, 245, 249) : (hover ? RGB(248, 250, 252) : RGB(255, 255, 255));
-        border = kLine;
-        txt = kInk2;
-    }
-
-    const int d = S(26);
-    const int bx = rc.left + S(14);
-    const int by = rc.top + (rc.bottom - rc.top - d) / 2;
+    // 和 PaintDeviceList 的选中/悬停行完全同一组颜色和圆角。
     if (GdiplusToken())
     {
         Gdiplus::Graphics g(hdc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        FillRoundRect(g, (float)rc.left, (float)rc.top, (float)(rc.right - rc.left),
-                      (float)(rc.bottom - rc.top), (float)S(12), Gp(fill));
-        Gdiplus::Pen pen(Gp(border), on ? 1.5f : 1.0f);
-        StrokeRoundRect(g, (float)rc.left + 0.5f, (float)rc.top + 0.5f,
-                        (float)(rc.right - rc.left) - 1.0f,
-                        (float)(rc.bottom - rc.top) - 1.0f, (float)S(12), pen);
-        Gdiplus::SolidBrush bubble(Gp(on ? kAccent : RGB(241, 245, 249)));
-        g.FillEllipse(&bubble, (float)bx, (float)by, (float)d, (float)d);
+        if (on)
+        {
+            FillRoundRect(g, (float)rc.left, (float)rc.top,
+                          (float)(rc.right - rc.left), (float)row_h,
+                          (float)S(11), Gp(RGB(240, 244, 249)));
+            Gdiplus::Pen p(Gdiplus::Color(255, 211, 221, 233), 1.0f);
+            StrokeRoundRect(g, (float)rc.left + 0.5f, (float)rc.top + 0.5f,
+                            (float)(rc.right - rc.left) - 1.0f, (float)row_h - 1.0f,
+                            (float)S(11), p);
+        }
+        else if (hover || pressed)
+        {
+            FillRoundRect(g, (float)rc.left, (float)rc.top,
+                          (float)(rc.right - rc.left), (float)row_h,
+                          (float)S(11), Gp(pressed ? RGB(240, 244, 249) : RGB(247, 249, 252)));
+        }
     }
 
+    // 左侧 34px 方块，沿用 K5 Ultra 在设备列表里的暖色，只把图标换成编号。
+    const int tile = S(34);
+    const int tile_x = rc.left + S(9);
+    const int tile_y = rc.top + (row_h - tile) / 2;
+    COLORREF soft = RGB(254, 243, 199);
+    const COLORREF strong = DeviceStyleFor(4, soft);
+    if (GdiplusToken())
+    {
+        Gdiplus::Graphics g(hdc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        FillRoundRect(g, (float)tile_x, (float)tile_y, (float)tile, (float)tile,
+                      (float)tile * 0.28f, Gp(soft));
+    }
     wchar_t num[8]{};
     swprintf(num, 8, L"%d", idx + 1);
-    DrawTextIn(hdc, g_font_section, on ? RGB(255, 255, 255) : (disabled ? kFaint : kInk2),
-               bx, by, d, d, num, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextIn(hdc, g_font_list, disabled ? kFaint : strong, tile_x, tile_y, tile, tile, num,
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    const int text_x = bx + d + S(12);
-    const int sw = S(40), sh = S(22);
-    const int sx = rc.right - S(14) - sw;
-    const int sy = rc.top + (rc.bottom - rc.top - sh) / 2;
-    DrawTextIn(hdc, g_font_section, txt, text_x, rc.top,
-               sx - S(10) - text_x, rc.bottom - rc.top, label.c_str(),
+    // 名称和开关的位置、尺寸、字重也照设备列表行。
+    const int sw = S(36), sh = S(20);
+    const int sx = rc.right - S(10) - sw;
+    const int sy = rc.top + (row_h - sh) / 2;
+    const int text_x = tile_x + tile + S(10);
+    DrawTextIn(hdc, g_font_list, disabled ? kFaint : kInk, text_x, rc.top,
+               sx - S(10) - text_x, row_h, label.c_str(),
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     DrawSwitch(hdc, sx, sy, sw, sh, on);
 }
@@ -2470,7 +2473,14 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (id >= IDC_BOARD0 && id < IDC_BOARD0 + (UINT)kBoardCount &&
                 code == BN_CLICKED)
             {
-                Plugin::Instance().RequestK5BoardSelect((int)id - (int)IDC_BOARD0);
+                const int target = (int)id - (int)IDC_BOARD0;
+                if (Plugin::Instance().K5BoardIndex() != target)
+                {
+                    Plugin::Instance().RequestK5BoardSelect(target);
+                    g_board_ui_tries = 0;
+                    // 只在等待切换确认的这几百毫秒里轮询；成功后立即停表并重画。
+                    SetTimer(hwnd, kBoardPollTimer, 150, nullptr);
+                }
                 return TRUE;
             }
             if ((id == IDC_TAB_APP || id == IDC_TAB_REF || id == IDC_TAB_BOARD) &&
@@ -2607,19 +2617,24 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == kBoardPollTimer)
         {
-            // 板载状态由 K5Reader 后台线程异步更新；只在快照真的变了才重画。
-            if (g_cur_tab == 2)
+            // 点开关后短促确认一次；确认到新状态就停表，不再长期轮询。
+            if (g_cur_tab != 2)
             {
-                const std::wstring key = BoardUiKey();
-                if (!g_board_ui_key_valid || key != g_board_ui_key)
-                {
-                    g_board_ui_key = key;
-                    g_board_ui_key_valid = true;
-                    for (int i = 0; i < kBoardCount; ++i)
-                        InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
+                KillTimer(hwnd, kBoardPollTimer);
+                return TRUE;
             }
+            const std::wstring key = BoardUiKey();
+            if (!g_board_ui_key_valid || key != g_board_ui_key)
+            {
+                g_board_ui_key = key;
+                g_board_ui_key_valid = true;
+                for (int i = 0; i < kBoardCount; ++i)
+                    InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                KillTimer(hwnd, kBoardPollTimer);
+            }
+            else if (++g_board_ui_tries >= 30)
+                KillTimer(hwnd, kBoardPollTimer);
             return TRUE;
         }
         if (wp == kApplyFeedbackTimer)
@@ -2914,12 +2929,11 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         addTip(e, kRefFields[i].tip);
     }
 
-    // 板载配置页（K5 Ultra）：三行可选配置，点击即切换
+    // 板载配置页（K5 Ultra）：三行开关
     for (int i = 0; i < kBoardCount; ++i)
     {
-        HWND b = mk(IDC_BOARD0 + i, L"", L.board_row_x, L.board_row_y[i],
-                    L.board_row_w, L.board_row_h, BS_OWNERDRAW | WS_TABSTOP);
-        addTip(b, L"打开这个开关即可切换到这一套板载配置；一次只能启用一套。");
+        mk(IDC_BOARD0 + i, L"", L.board_row_x, L.board_row_y[i],
+           L.board_row_w, L.board_row_h, BS_OWNERDRAW | WS_TABSTOP);
     }
 
     // 底部全局布局
@@ -2948,12 +2962,12 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     g_cur_dev = DlgOrderAt(0);
     g_cur_tab = 0;
     g_board_ui_key_valid = false;
+    g_board_ui_tries = 0;
     g_hover_btn = nullptr;
     g_hover_row = -1;
     g_apply_feedback = false;
     SyncDetailVisible(hDlg);
     RefreshDeviceList(hDlg);
-    SetTimer(hDlg, kBoardPollTimer, 500, nullptr);
 
     // 底部按钮
     mk(IDC_OK, L"确定", L.btn_ok_x, L.btn_y, L.btn_ok_w, L.btn_h,
