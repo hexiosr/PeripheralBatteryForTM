@@ -65,8 +65,8 @@ void K5Reader::RequestBoardNamesRefresh()
     m_names_request.store(true);
 }
 
-// 读取三套板载名称（3 套 × 最多 3 块）。名称能在网页驱动里随时改名，
-// 所以不再只读一次：后台线程会定期、切换后、以及界面请求时重读。
+// 读取三套板载名称（3 套 × 最多 3 块）。只在启动首读、切换板载、
+// 以及进入板载配置页时重读，其它时候不碰名称。
 // 名称是显示用的锦上添花：失败不置 names_loaded，下一轮还会重试。
 void K5Reader::LoadBoardNames(K5Device& device)
 {
@@ -81,7 +81,6 @@ void K5Reader::LoadBoardNames(K5Device& device)
     for (int i = 0; i < 3; ++i)
         m_board.names[i] = names[i];
     m_board.names_loaded = true;
-    m_last_names_ms = GetTickCount64();
 }
 
 void K5Reader::ProcessBoardRequest(K5Device& device, int request)
@@ -183,14 +182,12 @@ void K5Reader::WorkerLoop()
             if (board_index >= 0)
             {
                 UpdateBoardIndex(board_index);
-                bool names_due = false;
-                const ULONGLONG tnow = GetTickCount64();
+                bool names_loaded;
                 {
                     std::lock_guard<std::mutex> lock(m_board_mutex);
-                    names_due = !m_board.names_loaded || m_last_names_ms == 0 ||
-                                tnow - m_last_names_ms >= 15000;
+                    names_loaded = m_board.names_loaded;
                 }
-                if (names_due && EnsureOpen(device))
+                if (!names_loaded && EnsureOpen(device))
                 {
                     LoadBoardNames(device);
                     device.Close();

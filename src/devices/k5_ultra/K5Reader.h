@@ -50,7 +50,6 @@ private:
     // 待处理请求：-1 无，0..2 选哪一套，3 循环下一套
     std::atomic<int> m_board_request{ -1 };
     std::atomic<bool> m_names_request{ false };
-    ULONGLONG m_last_names_ms = 0; // 仅在后台线程访问
     mutable std::mutex m_board_mutex;
     K5BoardState m_board;
 };

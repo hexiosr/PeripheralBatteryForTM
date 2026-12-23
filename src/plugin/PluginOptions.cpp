@@ -1483,8 +1483,6 @@ void SyncDetailVisible(HWND hDlg)
             InvalidateRect(GetDlgItem(hDlg, IDC_BOARD0 + i), nullptr, FALSE);
         g_board_ui_key = BoardUiKey();
         g_board_ui_key_valid = true;
-        // 进入板载页时重读一次名称：网页驱动里刚改名的配置能马上反映出来。
-        Plugin::Instance().RequestK5BoardNamesRefresh();
     }
     show(IDC_TAB_BOARD, g_cur_dev == 4);
     show(IDC_DEV_RESET, appearance);
@@ -2244,15 +2242,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
         return TRUE;
 
-    case WM_ACTIVATE:
-        if (LOWORD(wp) != WA_INACTIVE && g_cur_tab == 2)
-        {
-            // 从网页驱动切回来时立刻重读名称；在下一拍比较到变化后重画。
-            Plugin::Instance().RequestK5BoardNamesRefresh();
-            g_board_ui_key_valid = false;
-        }
-        break;
-
     case WM_LBUTTONDOWN:
         {
             POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
@@ -2560,6 +2549,11 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 {
                     g_cur_tab = tab;
                     SyncDetailVisible(hwnd);
+                    if (tab == 2)
+                    {
+                        // 只在进入板载配置页时重读一次名称。
+                        Plugin::Instance().RequestK5BoardNamesRefresh();
+                    }
                     InvalidateRect(hwnd, nullptr, TRUE);
                 }
                 return TRUE;
