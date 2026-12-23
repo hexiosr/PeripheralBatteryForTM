@@ -24,7 +24,6 @@ public:
 
 private:
     bool HitK5(int x, int y) const;
-    void ShowK5BoardMenu(void* hWnd);
 
     // DrawItem 时记下的 K5 Ultra 段命中矩形（窗口客户坐标）
     int m_k5_left = 0;

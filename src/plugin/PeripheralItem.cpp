@@ -127,54 +127,17 @@ bool PeripheralItem::HitK5(int x, int y) const
            y >= m_k5_top && y < m_k5_bottom;
 }
 
-void PeripheralItem::ShowK5BoardMenu(void* hWnd)
-{
-    const int current = Plugin::Instance().K5BoardIndex();
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-
-    for (int i = 0; i < 3; ++i)
-    {
-        std::wstring text = std::to_wstring(i + 1) + L". " + Plugin::Instance().K5BoardLabel(i);
-        AppendMenuW(menu, MF_STRING | (i == current ? MF_CHECKED : 0), 1000 + i, text.c_str());
-    }
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, 2000, L"下一套（循环切换）");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, 3000, L"显示设置…");
-
-    POINT pt{};
-    GetCursorPos(&pt);
-    HWND hwnd = (HWND)hWnd;
-    SetForegroundWindow(hwnd);
-    const int cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, hwnd, nullptr);
-    if (cmd >= 1000 && cmd <= 1002)
-        Plugin::Instance().RequestK5BoardSelect(cmd - 1000);
-    else if (cmd == 2000)
-        Plugin::Instance().RequestK5BoardCycle();
-    else if (cmd == 3000)
-        Plugin::Instance().ShowOptionsDialog(hWnd);
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-    DestroyMenu(menu);
-}
-
 int PeripheralItem::OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag)
 {
-    // K5 Ultra 电量段是板载配置的快捷开关：
-    //   双击 / 滚轮：循环下一套；右键：菜单直接选 1/2/3。
+    // K5 Ultra 电量段是板载配置的快捷开关：双击循环下一套。
+    // （完整的三套板载选择在「显示设置 → 板载配置」页里）
     // 其它区域双击：按全局设置打开「显示设置」。
     // 返回非 0 表示事件已处理，宿主不再做默认响应（如切换任务栏条目等）。
     if (HitK5(x, y))
     {
-        if (type == MT_DBCLICKED || type == MT_WHEEL_UP || type == MT_WHEEL_DOWN)
+        if (type == MT_DBCLICKED)
         {
             Plugin::Instance().RequestK5BoardCycle();
-            return 1;
-        }
-        if (type == MT_RCLICKED)
-        {
-            ShowK5BoardMenu(hWnd);
             return 1;
         }
     }

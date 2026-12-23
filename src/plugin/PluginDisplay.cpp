@@ -105,7 +105,7 @@ void Plugin::RefreshDisplay()
         if (dev == 4 && live && board.index >= 0)
         {
             tip += L"  板载：" + K5BoardShortName(board.names, board.index) +
-                   L"（双击或滚轮切换，右键选择）\n";
+                   L"（双击切换；也可在显示设置 → 板载配置 里选）\n";
         }
     }
     if (!tip.empty())
