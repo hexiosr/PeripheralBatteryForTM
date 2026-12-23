@@ -32,6 +32,7 @@
 // ============================================================
 #include <windows.h>
 #include <string>
+#include <vector>
 #include <atomic>
 #include "BatteryCommon.h"
 
@@ -53,13 +54,26 @@ public:
     // 发一次状态查询并等应答；等待按 50ms 分片，cancel 置位后尽快返回
     bool QueryBattery(BatteryReading& out, const std::atomic<bool>& cancel);
 
+    // ---- 板载配置（多板载）----
+    // 0x0002 的应答 payload[0] = 当前生效的板载索引（0..2）
+    bool QueryBoardIndex(int& index, const std::atomic<bool>& cancel);
+    // 0x0906，data = [索引]：切换当前生效的板载配置
+    bool SetBoardIndex(int index, const std::atomic<bool>& cancel);
+    // 0x0905，data = [索引, 偏移, 长度]：按 23 字节一块读板载名称（UTF-8）
+    bool QueryBoardName(int index, std::wstring& name, const std::atomic<bool>& cancel);
+
 private:
     bool OpenPath(const std::wstring& path);
     bool ReadReport(BYTE* buf, DWORD len, DWORD timeout_ms,
                     const std::atomic<bool>& cancel, DWORD& got);
     bool WriteReport(const BYTE* buf, DWORD len, DWORD timeout_ms,
                      const std::atomic<bool>& cancel);
-    static bool ParseResponse(const BYTE* frame, int len, BatteryReading& out);
+
+    // 通用命令交换：写一帧 0x4D 请求，按命令回显过滤应答，返回 data 段
+    // （不含 Report ID 与校验字节）。flags=0 是 K5 Ultra 上读写都验证过的写法。
+    bool SendCommand(BYTE cmd_lo, BYTE cmd_hi, const BYTE* data, int data_len,
+                     std::vector<BYTE>& payload, const std::atomic<bool>& cancel,
+                     DWORD timeout_ms = 1200);
 
 private:
     HANDLE       m_hDevice = nullptr;

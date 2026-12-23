@@ -21,4 +21,14 @@ public:
     virtual int GetItemWidthEx(void* hDC) const override;
     virtual void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) override;
     virtual int OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag) override;
+
+private:
+    bool HitK5(int x, int y) const;
+    void ShowK5BoardMenu(void* hWnd);
+
+    // DrawItem 时记下的 K5 Ultra 段命中矩形（窗口客户坐标）
+    int m_k5_left = 0;
+    int m_k5_right = 0;
+    int m_k5_top = 0;
+    int m_k5_bottom = 0;
 };

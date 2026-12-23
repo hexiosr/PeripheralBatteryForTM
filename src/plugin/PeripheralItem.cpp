@@ -92,6 +92,7 @@ void PeripheralItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_m
     const LayoutConfig lay = PluginConfig::Instance().Layout();
     if (!snap)
         return;
+    m_k5_left = m_k5_right = m_k5_top = m_k5_bottom = 0;
     if (snap->placeholder)
     {
         batdraw::DrawPlaceholder((HDC)hDC, x, y, w, h, dark_mode, snap->value_text.c_str(), lay);
@@ -99,13 +100,84 @@ void PeripheralItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_m
     }
     if (snap->display_count <= 0)
         return;
+
+    // 记下 K5 Ultra 段的命中矩形（与下面 DrawSegments 同一套测量）。
+    // OnMouseEvent 的坐标是宿主窗口客户坐标，DrawItem 的 x/y 也是。
+    batdraw::SegBound bounds[kDeviceCount];
+    const int nb = batdraw::LayoutSegmentBounds((HDC)hDC, snap->display, snap->display_count, lay,
+                                                h, bounds, kDeviceCount);
+    for (int i = 0; i < nb; ++i)
+    {
+        if (snap->display[i].dev == 4)
+        {
+            m_k5_left = x + bounds[i].left;
+            m_k5_right = m_k5_left + bounds[i].width;
+            m_k5_top = y;
+            m_k5_bottom = y + h;
+            break;
+        }
+    }
+
     batdraw::DrawSegments((HDC)hDC, x, y, h, dark_mode, snap->display, snap->display_count, lay);
+}
+
+bool PeripheralItem::HitK5(int x, int y) const
+{
+    return m_k5_right > m_k5_left && x >= m_k5_left && x < m_k5_right &&
+           y >= m_k5_top && y < m_k5_bottom;
+}
+
+void PeripheralItem::ShowK5BoardMenu(void* hWnd)
+{
+    const int current = Plugin::Instance().K5BoardIndex();
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+
+    for (int i = 0; i < 3; ++i)
+    {
+        std::wstring text = std::to_wstring(i + 1) + L". " + Plugin::Instance().K5BoardLabel(i);
+        AppendMenuW(menu, MF_STRING | (i == current ? MF_CHECKED : 0), 1000 + i, text.c_str());
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 2000, L"下一套（循环切换）");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 3000, L"显示设置…");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    HWND hwnd = (HWND)hWnd;
+    SetForegroundWindow(hwnd);
+    const int cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, hwnd, nullptr);
+    if (cmd >= 1000 && cmd <= 1002)
+        Plugin::Instance().RequestK5BoardSelect(cmd - 1000);
+    else if (cmd == 2000)
+        Plugin::Instance().RequestK5BoardCycle();
+    else if (cmd == 3000)
+        Plugin::Instance().ShowOptionsDialog(hWnd);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
 }
 
 int PeripheralItem::OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag)
 {
-    // 双击任务栏电量区域：按全局设置决定是否打开「显示设置」对话框。
+    // K5 Ultra 电量段是板载配置的快捷开关：
+    //   双击 / 滚轮：循环下一套；右键：菜单直接选 1/2/3。
+    // 其它区域双击：按全局设置打开「显示设置」。
     // 返回非 0 表示事件已处理，宿主不再做默认响应（如切换任务栏条目等）。
+    if (HitK5(x, y))
+    {
+        if (type == MT_DBCLICKED || type == MT_WHEEL_UP || type == MT_WHEEL_DOWN)
+        {
+            Plugin::Instance().RequestK5BoardCycle();
+            return 1;
+        }
+        if (type == MT_RCLICKED)
+        {
+            ShowK5BoardMenu(hWnd);
+            return 1;
+        }
+    }
     if (type == MT_DBCLICKED && PluginConfig::Instance().Layout().dblclick_open)
     {
         Plugin::Instance().ShowOptionsDialog(hWnd);

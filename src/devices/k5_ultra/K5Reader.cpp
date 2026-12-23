@@ -3,25 +3,112 @@
 #include "InputActivity.h"
 #include <windows.h>
 
+static bool EnsureOpen(K5Device& device)
+{
+    if (device.IsOpen())
+        return true;
+    // 缓存路径直开；失败或尚无缓存 → 全量搜索（接收器重插路径变化时兜底）
+    bool opened = !device.DevicePath().empty() && device.Open(device.DevicePath());
+    if (!opened)
+        opened = device.Open(L"");
+    return opened;
+}
+
 // 采集：打开句柄 → QueryBattery（4D 0x0900 查询）→ 关闭。
 // 查询后释放句柄（即查即关，避免与官方驱动/网页驱动争用配置集合）；
 // cancel 贯穿到查询内部，Stop() 的退出不被查询等待拖住。
 static bool CollectBattery(K5Device& device, const std::atomic<bool>& cancel,
-                           BatteryReading& out)
+                           BatteryReading& out, int& board_index)
 {
-    if (!device.IsOpen())
-    {
-        // 缓存路径直开；失败或尚无缓存 → 全量搜索（接收器重插路径变化时兜底）
-        bool opened = !device.DevicePath().empty() && device.Open(device.DevicePath());
-        if (!opened)
-            opened = device.Open(L"");
-        if (!opened)
-            return false;
-    }
+    board_index = -1;
+    if (!EnsureOpen(device))
+        return false;
 
     bool got = device.QueryBattery(out, cancel);
+    // 电量读成功后顺带读一次当前板载索引：用户在 M HUB 里手动切换后，
+    // 任务栏上的板载标记也能在下一轮刷新时跟上。
+    if (got)
+    {
+        int idx = -1;
+        if (device.QueryBoardIndex(idx, cancel))
+            board_index = idx;
+    }
     device.Close();
     return got;
+}
+
+K5BoardState K5Reader::GetBoardState() const
+{
+    std::lock_guard<std::mutex> lock(m_board_mutex);
+    return m_board;
+}
+
+void K5Reader::RequestBoardCycle()
+{
+    m_board_request.store(kBoardCycleRequest);
+}
+
+void K5Reader::RequestBoardSelect(int index)
+{
+    if (index >= 0 && index <= 2)
+        m_board_request.store(index);
+}
+
+void K5Reader::UpdateBoardIndex(int index)
+{
+    std::lock_guard<std::mutex> lock(m_board_mutex);
+    m_board.index = index;
+}
+
+// 名称只在首次读到板载索引后读一遍（3 套 × 最多 3 块）。
+// 名称是显示用的锦上添花：失败不置 names_loaded，下一轮还会重试。
+void K5Reader::LoadBoardNamesIfNeeded(K5Device& device)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_board_mutex);
+        if (m_board.names_loaded)
+            return;
+    }
+
+    std::wstring names[3];
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!device.QueryBoardName(i, names[i], m_stop))
+            return;
+    }
+
+    std::lock_guard<std::mutex> lock(m_board_mutex);
+    if (m_board.names_loaded)
+        return;
+    for (int i = 0; i < 3; ++i)
+        m_board.names[i] = names[i];
+    m_board.names_loaded = true;
+}
+
+void K5Reader::ProcessBoardRequest(K5Device& device, int request)
+{
+    int current = -1;
+    if (!device.QueryBoardIndex(current, m_stop))
+    {
+        std::lock_guard<std::mutex> lock(m_board_mutex);
+        current = m_board.index;
+    }
+
+    int target = request;
+    if (request == kBoardCycleRequest)
+        target = (current < 0) ? 0 : (current + 1) % 3;
+    if (target < 0 || target > 2)
+        return;
+
+    if (device.SetBoardIndex(target, m_stop))
+    {
+        int now = -1;
+        if (device.QueryBoardIndex(now, m_stop))
+            UpdateBoardIndex(now);
+        else
+            UpdateBoardIndex(target);
+        LoadBoardNamesIfNeeded(device);
+    }
 }
 
 void K5Reader::WorkerLoop()
@@ -38,6 +125,14 @@ void K5Reader::WorkerLoop()
         // 每轮取一次配置快照：玩家在选项里改完间隔后，最迟一个等待周期生效
         const RefreshConfig cfg = PluginConfig::Instance().Refresh();
         ULONGLONG now = GetTickCount64();
+
+        // 板载切换请求：只在这里碰 HID，UI 线程只投递原子请求。
+        const int board_request = m_board_request.exchange(-1);
+        if (board_request != -1 && EnsureOpen(device))
+        {
+            ProcessBoardRequest(device, board_request);
+            device.Close();
+        }
 
         // ---- 鼠标活动采样（GetCursorPos / GetAsyncKeyState，零 HID 写入）----
         bool active = inputact::PollMouse(activity, inputact::MouseSource::K5Ultra);
@@ -71,7 +166,8 @@ void K5Reader::WorkerLoop()
         if (need_collect)
         {
             BatteryReading r;
-            bool got = CollectBattery(device, m_stop, r);
+            int board_index = -1;
+            bool got = CollectBattery(device, m_stop, r, board_index);
             last_query_ms = GetTickCount64();
 
             if (got)
@@ -80,6 +176,20 @@ void K5Reader::WorkerLoop()
                 UpdateSnapshot(r, true, GetTickCount64());
             }
             // 查询失败（休眠时设备回忙帧、接收器被拔出）：不做离线判定，保持最后读数
+            if (board_index >= 0)
+            {
+                UpdateBoardIndex(board_index);
+                bool names_loaded;
+                {
+                    std::lock_guard<std::mutex> lock(m_board_mutex);
+                    names_loaded = m_board.names_loaded;
+                }
+                if (!names_loaded && EnsureOpen(device))
+                {
+                    LoadBoardNamesIfNeeded(device);
+                    device.Close();
+                }
+            }
         }
 
         // 空闲 tick（~80ms）：不持有句柄、不发送任何数据，

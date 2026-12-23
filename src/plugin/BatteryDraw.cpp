@@ -307,6 +307,26 @@ int LayoutWidth(HDC hdc, const DeviceDisplay* list, int n, const LayoutConfig& l
     return w;
 }
 
+int LayoutSegmentBounds(HDC hdc, const DeviceDisplay* list, int n, const LayoutConfig& lay,
+                        int avail_h, SegBound* out, int max_out)
+{
+    if (!list || !out || n <= 0 || max_out <= 0)
+        return 0;
+    int cx = lay.pad_lr;
+    int count = 0;
+    for (int i = 0; i < n && i < max_out; ++i)
+    {
+        if (i)
+            cx += lay.sep_w;
+        const int w = MeasureSeg(hdc, list[i], avail_h).total;
+        out[i].left = cx;
+        out[i].width = w;
+        cx += w;
+        ++count;
+    }
+    return count;
+}
+
 // ⚡ 闪电（归一化轮廓 0~1，缩放到给定矩形）
 void DrawBolt(HDC dc, int x, int y, int w, int h, COLORREF col)
 {

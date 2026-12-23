@@ -4,6 +4,7 @@
 #include <hidsdi.h>
 #include <hidpi.h>
 #include <vector>
+#include <cstring>
 
 // ---- K5 Ultra 电量通道特征 ----
 static constexpr WORD   VENDOR_VID         = 0x3837;
@@ -139,48 +140,22 @@ bool K5Device::WriteReport(const BYTE* buf, DWORD len, DWORD timeout_ms,
     return result == overlapped::Result::Completed && wrote > 0;
 }
 
-bool K5Device::ParseResponse(const BYTE* frame, int len, BatteryReading& out)
+// 通用命令交换。
+//  - 请求固定 64 字节（Report ID 0x4D + version + flags + len + cmd + data + XOR）。
+//  - flags 用 0：K5 Ultra 的 0x0900 曾实测 flags=1 会一直回忙帧；
+//    0x0906（切板载）也用同一写法，已实测成功。
+//  - 应答按 command echo 过滤，不能把鼠标移动等噪声输入报告当成应答。
+bool K5Device::SendCommand(BYTE cmd_lo, BYTE cmd_hi, const BYTE* data, int data_len,
+                           std::vector<BYTE>& payload, const std::atomic<bool>& cancel,
+                           DWORD timeout_ms)
 {
-    if (!frame || len < 22)
-        return false;
-    // 帧头与命令回显：只有 0x4D / version 1 / 命令 0x0900 才是本次请求的应答
-    if (frame[0] != MODERN_RID || frame[1] != MODERN_VERSION)
-        return false;
-    if (frame[4] != CMD_STATUS_LO || frame[5] != CMD_STATUS_HI || frame[6] != 0 || frame[7] != 0)
-        return false;
-
-    const int payload = frame[3];
-    if (payload < 14 || payload > len - 8)
-        return false;
-
-    if (frame[2] & 0x01) // bit0 = 带校验位
-    {
-        if (len <= 8 + payload)
-            return false;
-        if (XorSum(frame, 8 + payload) != frame[8 + payload])
-            return false;
-    }
-
-    const int vid = frame[8] | (frame[9] << 8);
-    const int battery = frame[20];
-    const int charge = frame[19];
-    if (vid != VENDOR_VID || battery > 100)
-        return false;
-
-    out.valid = true;
-    out.percent = battery;
-    // 充电码：0 电池供电 / 1 充电中 / 2 充电完成（后两者都显示 ⚡）
-    out.charging = (charge == 1 || charge == 2);
-    return true;
-}
-
-bool K5Device::QueryBattery(BatteryReading& out, const std::atomic<bool>& cancel)
-{
+    payload.clear();
     if (!m_hDevice || m_output_length != REPORT_LEN || m_input_length != REPORT_LEN)
         return false;
+    if (data_len < 0 || data_len > REPORT_LEN - 9)
+        return false;
 
-    // 队列里可能积着上次查询或鼠标移动的输入报告，先排空，
-    // 否则容易把上一轮的应答当成这次的读数
+    // 队列里可能积着上次查询或鼠标移动的输入报告，先排空
     BYTE drain[256];
     DWORD dropped = 0;
     constexpr int kMaxDrainReports = 64;
@@ -196,32 +171,130 @@ bool K5Device::QueryBattery(BatteryReading& out, const std::atomic<bool>& cancel
     BYTE req[REPORT_LEN] = {0};
     req[0] = MODERN_RID;
     req[1] = MODERN_VERSION;
-    req[2] = 0;                 // flags：必须 0，写 1 设备会一直回忙帧
-    req[3] = 0;                 // payload 长度
-    req[4] = CMD_STATUS_LO;
-    req[5] = CMD_STATUS_HI;
-    req[8] = XorSum(req, 8);    // 校验覆盖 [2..7]
+    req[2] = 0;
+    req[3] = (BYTE)data_len;
+    req[4] = cmd_lo;
+    req[5] = cmd_hi;
+    if (data_len > 0)
+        memcpy(req + 8, data, (size_t)data_len);
+    req[8 + data_len] = XorSum(req, 8 + data_len);
 
-    const ULONGLONG deadline = GetTickCount64() + 1200; // 与官方 1.5s 预算同量级
+    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
     while (!cancel.load() && GetTickCount64() < deadline)
     {
         if (!WriteReport(req, m_output_length, 400, cancel))
             continue;
 
-        // 一次请求可能先收到"忙"，或先收到与本次无关的输入报告
         while (!cancel.load() && GetTickCount64() < deadline)
         {
             BYTE frame[256];
             DWORD got = 0;
             if (!ReadReport(frame, m_input_length, 400, cancel, got))
                 continue;
-            if (got < 22 || frame[0] != MODERN_RID)
+            if (got < 8 || frame[0] != MODERN_RID)
                 continue;
-            if (frame[8] == BUSY_MARK) // 设备忙：重发请求
-                break;
-            if (ParseResponse(frame, (int)got, out))
-                return true;
+            if (got >= 9 && frame[3] == 1 && frame[8] == BUSY_MARK)
+                break; // 设备忙：重发请求
+            if (frame[4] != cmd_lo || frame[5] != cmd_hi)
+                continue;
+
+            const int plen = frame[3];
+            if (plen < 0 || 8 + plen > (int)got)
+                continue;
+            if (frame[2] & 0x01)
+            {
+                if (8 + plen >= (int)got || XorSum(frame, 8 + plen) != frame[8 + plen])
+                    continue;
+            }
+            payload.assign(frame + 8, frame + 8 + plen);
+            return true;
         }
     }
     return false;
+}
+
+bool K5Device::QueryBattery(BatteryReading& out, const std::atomic<bool>& cancel)
+{
+    std::vector<BYTE> p;
+    if (!SendCommand(CMD_STATUS_LO, CMD_STATUS_HI, nullptr, 0, p, cancel))
+        return false;
+
+    // 0x0900 应答 payload：
+    //   [0..1] VID，[11] 充电码，[12] 电量（即原始 64 字节帧的 [19] / [20]）
+    if (p.size() < 14)
+        return false;
+    const int vid = p[0] | (p[1] << 8);
+    const int battery = p[12];
+    const int charge = p[11];
+    if (vid != VENDOR_VID || battery > 100)
+        return false;
+
+    out.valid = true;
+    out.percent = battery;
+    // 充电码：0 电池供电 / 1 充电中 / 2 充电完成
+    out.charging = (charge == 1 || charge == 2);
+    return true;
+}
+
+bool K5Device::QueryBoardIndex(int& index, const std::atomic<bool>& cancel)
+{
+    // 0x0002（读取全部设置）的 payload[0] 就是当前生效的板载索引。
+    // 与官方 M HUB 的 allInfo.profileIndex 字段对应。
+    std::vector<BYTE> p;
+    if (!SendCommand(0x02, 0x00, nullptr, 0, p, cancel))
+        return false;
+    if (p.empty() || p[0] > 2)
+        return false;
+    index = p[0];
+    return true;
+}
+
+bool K5Device::SetBoardIndex(int index, const std::atomic<bool>& cancel)
+{
+    // 官方 setTemplateIndex([i]) 的协议：0x0906，data 只有 1 字节索引。
+    // 应答 payload[0] 回显目标索引（例：设 1 → ...06 09 00 00 01 00 0d）。
+    if (index < 0 || index > 2)
+        return false;
+    const BYTE data[1] = { (BYTE)index };
+    std::vector<BYTE> p;
+    if (!SendCommand(0x06, 0x09, data, 1, p, cancel))
+        return false;
+    return !p.empty() && p[0] == (BYTE)index;
+}
+
+bool K5Device::QueryBoardName(int index, std::wstring& name, const std::atomic<bool>& cancel)
+{
+    // 官方 readBoardName()：0x0905，data = [profileIndex, offset, len]，
+    // 每块最多 23 字节，总共读 60 字节；内容是 UTF-8（可能为空）。
+    name.clear();
+    if (index < 0 || index > 2)
+        return false;
+
+    std::vector<BYTE> all;
+    for (int off = 0; off < 60; off += 23)
+    {
+        const BYTE data[3] = { (BYTE)index, (BYTE)off, (BYTE)((60 - off) < 23 ? (60 - off) : 23) };
+        std::vector<BYTE> p;
+        if (!SendCommand(0x05, 0x09, data, 3, p, cancel))
+            return false;
+        all.insert(all.end(), p.begin(), p.end());
+    }
+    while (!all.empty() && all.back() == 0)
+        all.pop_back();
+    if (all.empty())
+        return true; // 空白名称：调用方用「板载N」兜底
+
+    const int n = MultiByteToWideChar(CP_UTF8, 0, (const char*)all.data(), (int)all.size(), nullptr, 0);
+    if (n <= 0)
+        return false;
+    std::wstring s((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, (const char*)all.data(), (int)all.size(), &s[0], n);
+
+    // 设备里实际存的是 "名称$id$source"（官方读出来后会再拆分），
+    // 显示/菜单只需要 $ 前面的名称。
+    const size_t cut = s.find(L'$');
+    if (cut != std::wstring::npos)
+        s.resize(cut);
+    name = std::move(s);
+    return true;
 }

@@ -31,6 +31,18 @@ struct DispReadLock
 };
 } // namespace
 
+// 板载配置显示名：设备里存的自定义名优先（空名时用「板载N」）
+static std::wstring K5BoardShortName(const std::wstring names[3], int index)
+{
+    if (index < 0 || index > 2)
+        return L"";
+    if (!names[index].empty())
+        return names[index];
+    wchar_t buf[16];
+    swprintf_s(buf, L"板载%d", index + 1);
+    return buf;
+}
+
 void Plugin::RefreshDisplay()
 {
     const TextConfig tc = PluginConfig::Instance().Text();
@@ -47,6 +59,7 @@ void Plugin::RefreshDisplay()
         snaps[d] = m_readers[d]->GetSnapshot();
         styles[d] = PluginConfig::Instance().Style(d);
     }
+    const K5BoardState board = m_k5_reader.GetBoardState();
 
     // 组合显示一块，按选项设置的勾选与顺序过滤设备：
     // 文本、悬停提示、自绘数据三份输出都在这一轮里按同一顺序生成，不会错位。
@@ -77,12 +90,22 @@ void Plugin::RefreshDisplay()
         // 自绘数据：未连接 / 暂无读数 → 空圆环 + --（手柄与键鼠一致）
         DeviceDisplay& d = next->display[count++];
         d = DeviceDisplay{};
+        d.dev = dev;
         d.name = tc.name[dev];
+        if (dev == 4 && board.index >= 0)
+            d.name += L" [" + K5BoardShortName(board.names, board.index) + L"]";
         d.style = styles[dev];
         if (live)
         {
             d.percent = s.percent;
             d.charging = s.charging;
+        }
+
+        // K5 Ultra 的悬停提示：当前板载 + 鼠标操作说明
+        if (dev == 4 && live && board.index >= 0)
+        {
+            tip += L"  板载：" + K5BoardShortName(board.names, board.index) +
+                   L"（双击或滚轮切换，右键选择）\n";
         }
     }
     if (!tip.empty())
@@ -114,6 +137,9 @@ void Plugin::RefreshDisplay()
     next->tooltip = std::move(tip);
     next->display_count = count;
     next->placeholder = placeholder;
+    next->k5_board_index = board.index;
+    for (int i = 0; i < 3; ++i)
+        next->k5_board_names[i] = board.names[i];
 
     // ---- 发布：整份换掉 shared_ptr，读侧持有的旧快照会一直有效到它释放 ----
     {
@@ -151,6 +177,30 @@ bool Plugin::Placeholder() const
 {
     DispReadLock guard(m_disp_lock);
     return m_disp_snapshot && m_disp_snapshot->placeholder;
+}
+
+std::wstring Plugin::K5BoardLabel(int index) const
+{
+    DispReadLock guard(m_disp_lock);
+    if (!m_disp_snapshot)
+        return L"";
+    return K5BoardShortName(m_disp_snapshot->k5_board_names, index);
+}
+
+int Plugin::K5BoardIndex() const
+{
+    DispReadLock guard(m_disp_lock);
+    return m_disp_snapshot ? m_disp_snapshot->k5_board_index : -1;
+}
+
+void Plugin::RequestK5BoardCycle()
+{
+    m_k5_reader.RequestBoardCycle();
+}
+
+void Plugin::RequestK5BoardSelect(int index)
+{
+    m_k5_reader.RequestBoardSelect(index);
 }
 
 

@@ -24,6 +24,16 @@ void DrawPlaceholder(HDC dc, int x, int y, int w, int h, bool dark,
 // 整个显示项的宽度（与 DrawSegments 的布局完全一致）
 int LayoutWidth(HDC hdc, const DeviceDisplay* list, int n, const LayoutConfig& lay);
 
+// 每段（设备）在显示项内的横向位置（相对显示项左边缘），给点击命中测试用。
+// 与 DrawSegments 完全同一套测量：先 pad_lr，再逐段 sep_w + MeasureSeg.total。
+struct SegBound
+{
+    int left = 0;
+    int width = 0;
+};
+int LayoutSegmentBounds(HDC hdc, const DeviceDisplay* list, int n, const LayoutConfig& lay,
+                        int avail_h, SegBound* out, int max_out);
+
 // 绘制整个显示项：竖排居中，设备间短弱化分隔线
 void DrawSegments(HDC dc, int x, int y, int h, bool dark,
                   const DeviceDisplay* list, int n, const LayoutConfig& lay);

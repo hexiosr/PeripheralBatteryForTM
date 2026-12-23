@@ -33,6 +33,9 @@ struct DisplaySnapshot
     DeviceDisplay display[kDeviceCount];
     int display_count = 0;
     bool placeholder = false;
+    // K5 Ultra 板载配置：index 为当前生效的 0..2（-1 = 尚未读到）
+    int k5_board_index = -1;
+    std::wstring k5_board_names[3];
 };
 
 class Plugin : public ITMPlugin
@@ -59,6 +62,11 @@ public:
     std::wstring ValueTextCopy() const;
     std::wstring SampleTextCopy() const;
     std::wstring TooltipCopy() const;
+    // K5 Ultra 板载配置：显示名（空名用「板载N」兜底）、当前索引、切换请求
+    std::wstring K5BoardLabel(int index) const;
+    int K5BoardIndex() const;
+    void RequestK5BoardCycle();
+    void RequestK5BoardSelect(int index);
     // 全部设备取消勾选：任务栏保留占位项，否则条目消失就无法右键打开设置
     bool Placeholder() const;
 
