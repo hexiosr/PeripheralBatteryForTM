@@ -153,6 +153,8 @@ DlgLayout g_lay;
 
 int g_cur_dev = 0;
 int g_cur_tab = 0;
+std::wstring g_board_ui_key;
+bool g_board_ui_key_valid = false;
 
 HFONT g_font_base = nullptr;
 HFONT g_font_small = nullptr;
@@ -256,6 +258,7 @@ const wchar_t* const kRefCalloutTitle = L"什么时候会查询电量";
 const wchar_t* const kRefCalloutBody =
     L"正在使用时按「刷新间隔」查询；\n闲置后第一次操作会被视为唤醒，并立刻查询一次。";
 const wchar_t* const kBoardHint =
+    L"一次只能启用一套：打开另一个开关，当前这套会自动关闭。"
     L"切换会直接写入鼠标并立即生效，任务栏上 K5 Ultra 后面的 [名称] 会同步更新。"
     L"也可以在任务栏双击 K5 Ultra 电量段循环切换。";
 
@@ -987,7 +990,10 @@ void DrawApplyToast(HDC dc)
                g_lay.btn_h, L"设置已应用", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
 
-// 板载配置页的三行选项：编号圆点 + 名称 + 右侧状态；当前生效的一行高亮。
+HBRUSH WhiteBrush();
+
+// 板载配置页的三行开关：编号圆点 + 名称 + 右侧 Switch。
+// 三套互斥，只能有一套处于开启状态。
 void DrawBoardRow(const DRAWITEMSTRUCT* dis)
 {
     HDC hdc = dis->hDC;
@@ -999,6 +1005,10 @@ void DrawBoardRow(const DRAWITEMSTRUCT* dis)
     const int cur = Plugin::Instance().K5BoardIndex();
     const bool on = (cur == idx);
     const std::wstring label = Plugin::Instance().K5BoardLabel(idx);
+
+    // 先把整块按钮底清成白色。自绘按钮的默认底色是系统灰色，
+    // 只画圆角内部会把四个角露出来，看起来像灰色残留。
+    FillRect(hdc, &rc, WhiteBrush());
 
     COLORREF fill, border, txt;
     if (disabled)
@@ -1043,18 +1053,13 @@ void DrawBoardRow(const DRAWITEMSTRUCT* dis)
                bx, by, d, d, num, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     const int text_x = bx + d + S(12);
-    const int right_w = S(78);
+    const int sw = S(40), sh = S(22);
+    const int sx = rc.right - S(14) - sw;
+    const int sy = rc.top + (rc.bottom - rc.top - sh) / 2;
     DrawTextIn(hdc, g_font_section, txt, text_x, rc.top,
-               rc.right - right_w - text_x, rc.bottom - rc.top, label.c_str(),
+               sx - S(10) - text_x, rc.bottom - rc.top, label.c_str(),
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    if (on)
-        DrawTextIn(hdc, g_font_small, kAccentDark, rc.right - right_w - S(6), rc.top,
-                   right_w, rc.bottom - rc.top, L"当前生效",
-                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    else if (!disabled)
-        DrawTextIn(hdc, g_font_small, kMuted, rc.right - right_w - S(6), rc.top,
-                   right_w, rc.bottom - rc.top, L"点击切换",
-                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    DrawSwitch(hdc, sx, sy, sw, sh, on);
 }
 
 void PaintAll(HWND hDlg, HDC dc, int w, int h)
@@ -1397,6 +1402,19 @@ void RefreshLabelTips(HWND hDlg)
     }
 }
 
+// 板载页的“快照”：当前索引 + 三套名称。定时器只在它变化时才重画，
+// 不再每 500ms 无条件刷新（那会让三行开关一闪一闪）。
+std::wstring BoardUiKey()
+{
+    std::wstring key = std::to_wstring(Plugin::Instance().K5BoardIndex());
+    for (int i = 0; i < kBoardCount; ++i)
+    {
+        key.push_back(L'\x1f');
+        key += Plugin::Instance().K5BoardLabel(i);
+    }
+    return key;
+}
+
 // 按当前设备 + 当前页签显示/隐藏子控件；所有标签由父窗口按 g_cur_dev / g_cur_tab 绘制。
 void SyncDetailVisible(HWND hDlg)
 {
@@ -1430,6 +1448,13 @@ void SyncDetailVisible(HWND hDlg)
         show(IDC_REF0 + i, refresh && kRefFields[i].dev == g_cur_dev);
     for (int i = 0; i < kBoardCount; ++i)
         show(IDC_BOARD0 + i, board);
+    if (board)
+    {
+        for (int i = 0; i < kBoardCount; ++i)
+            InvalidateRect(GetDlgItem(hDlg, IDC_BOARD0 + i), nullptr, FALSE);
+        g_board_ui_key = BoardUiKey();
+        g_board_ui_key_valid = true;
+    }
     show(IDC_TAB_BOARD, g_cur_dev == 4);
     show(IDC_DEV_RESET, appearance);
     InvalidateRect(GetDlgItem(hDlg, IDC_TAB_APP), nullptr, FALSE);
@@ -2446,7 +2471,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 code == BN_CLICKED)
             {
                 Plugin::Instance().RequestK5BoardSelect((int)id - (int)IDC_BOARD0);
-                InvalidateRect(hwnd, nullptr, FALSE);
                 return TRUE;
             }
             if ((id == IDC_TAB_APP || id == IDC_TAB_REF || id == IDC_TAB_BOARD) &&
@@ -2583,13 +2607,18 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == kBoardPollTimer)
         {
-            // 板载状态由 K5Reader 后台线程异步更新；停在板载页时定时重画，
-            // 点了选项或外部切了配置都能跟上。
+            // 板载状态由 K5Reader 后台线程异步更新；只在快照真的变了才重画。
             if (g_cur_tab == 2)
             {
-                for (int i = 0; i < kBoardCount; ++i)
-                    InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
-                InvalidateRect(hwnd, nullptr, FALSE);
+                const std::wstring key = BoardUiKey();
+                if (!g_board_ui_key_valid || key != g_board_ui_key)
+                {
+                    g_board_ui_key = key;
+                    g_board_ui_key_valid = true;
+                    for (int i = 0; i < kBoardCount; ++i)
+                        InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
             }
             return TRUE;
         }
@@ -2890,7 +2919,7 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     {
         HWND b = mk(IDC_BOARD0 + i, L"", L.board_row_x, L.board_row_y[i],
                     L.board_row_w, L.board_row_h, BS_OWNERDRAW | WS_TABSTOP);
-        addTip(b, L"点击切换到这一套板载配置。");
+        addTip(b, L"打开这个开关即可切换到这一套板载配置；一次只能启用一套。");
     }
 
     // 底部全局布局
@@ -2918,6 +2947,7 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
 
     g_cur_dev = DlgOrderAt(0);
     g_cur_tab = 0;
+    g_board_ui_key_valid = false;
     g_hover_btn = nullptr;
     g_hover_row = -1;
     g_apply_feedback = false;

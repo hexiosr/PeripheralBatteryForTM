@@ -14,8 +14,8 @@
 // 改版本只动下面四行。
 // ============================================================
 #define PB_VERSION_MAJOR 0
-#define PB_VERSION_MINOR 1
-#define PB_VERSION_PATCH 9
-#define PB_VERSION_STRING "0.1.9"
+#define PB_VERSION_MINOR 2
+#define PB_VERSION_PATCH 0
+#define PB_VERSION_STRING "0.2.0"
 
 #endif // PB_VERSION_H
