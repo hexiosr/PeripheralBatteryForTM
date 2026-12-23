@@ -1065,6 +1065,23 @@ void DrawBoardRow(const DRAWITEMSTRUCT* dis)
     DrawSwitch(hdc, sx, sy, sw, sh, on);
 }
 
+bool IsBoardControl(UINT id)
+{
+    return id >= IDC_BOARD0 && id < IDC_BOARD0 + (UINT)kBoardCount;
+}
+
+// 板载行的按钮铺满整行，但真正的切换热区只限右侧那枚 Switch。
+// 和 DrawBoardRow 用同一套几何：36×20，距右 10，垂直居中。
+bool BoardSwitchHit(HWND hwnd, POINT pt)
+{
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    const int sw = S(36), sh = S(20);
+    const int sx = rc.right - S(10) - sw;
+    const int sy = rc.top + ((rc.bottom - rc.top) - sh) / 2;
+    return pt.x >= sx && pt.x < sx + sw && pt.y >= sy && pt.y < sy + sh;
+}
+
 void PaintAll(HWND hDlg, HDC dc, int w, int h)
 {
     Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
@@ -1762,13 +1779,46 @@ LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         InvalidateRect(hwnd, nullptr, FALSE);
         break;
     case WM_MOUSEMOVE:
-        if (g_hover_btn != hwnd)
         {
-            g_hover_btn = hwnd;
-            InvalidateRect(hwnd, nullptr, FALSE);
-            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
-            TrackMouseEvent(&tme);
+            const UINT id = (UINT)GetDlgCtrlID(hwnd);
+            if (IsBoardControl(id))
+            {
+                POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                if (!BoardSwitchHit(hwnd, pt))
+                {
+                    if (g_hover_btn == hwnd)
+                    {
+                        g_hover_btn = nullptr;
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                    }
+                    break;
+                }
+            }
+            if (g_hover_btn != hwnd)
+            {
+                g_hover_btn = hwnd;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+                TrackMouseEvent(&tme);
+            }
         }
+        break;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        {
+            const UINT id = (UINT)GetDlgCtrlID(hwnd);
+            if (IsBoardControl(id))
+            {
+                POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                // 行内其它位置不按下、不捕获、不触发 BN_CLICKED。
+                if (!BoardSwitchHit(hwnd, pt))
+                    return 0;
+            }
+        }
+        break;
+    case WM_LBUTTONUP:
+        if (IsBoardControl((UINT)GetDlgCtrlID(hwnd)) && GetCapture() != hwnd)
+            return 0;
         break;
     case WM_MOUSELEAVE:
         if (g_hover_btn == hwnd)
@@ -2470,8 +2520,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     SetTimer(hwnd, kRenameBlurTimer, 60, nullptr);
                 return TRUE;
             }
-            if (id >= IDC_BOARD0 && id < IDC_BOARD0 + (UINT)kBoardCount &&
-                code == BN_CLICKED)
+            if (IsBoardControl(id) && (code == BN_CLICKED || code == BN_DOUBLECLICKED))
             {
                 const int target = (int)id - (int)IDC_BOARD0;
                 if (Plugin::Instance().K5BoardIndex() != target)
