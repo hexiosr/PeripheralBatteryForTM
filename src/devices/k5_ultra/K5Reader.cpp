@@ -60,16 +60,16 @@ void K5Reader::UpdateBoardIndex(int index)
     m_board.index = index;
 }
 
-// 名称只在首次读到板载索引后读一遍（3 套 × 最多 3 块）。
-// 名称是显示用的锦上添花：失败不置 names_loaded，下一轮还会重试。
-void K5Reader::LoadBoardNamesIfNeeded(K5Device& device)
+void K5Reader::RequestBoardNamesRefresh()
 {
-    {
-        std::lock_guard<std::mutex> lock(m_board_mutex);
-        if (m_board.names_loaded)
-            return;
-    }
+    m_names_request.store(true);
+}
 
+// 读取三套板载名称（3 套 × 最多 3 块）。名称能在网页驱动里随时改名，
+// 所以不再只读一次：后台线程会定期、切换后、以及界面请求时重读。
+// 名称是显示用的锦上添花：失败不置 names_loaded，下一轮还会重试。
+void K5Reader::LoadBoardNames(K5Device& device)
+{
     std::wstring names[3];
     for (int i = 0; i < 3; ++i)
     {
@@ -78,11 +78,10 @@ void K5Reader::LoadBoardNamesIfNeeded(K5Device& device)
     }
 
     std::lock_guard<std::mutex> lock(m_board_mutex);
-    if (m_board.names_loaded)
-        return;
     for (int i = 0; i < 3; ++i)
         m_board.names[i] = names[i];
     m_board.names_loaded = true;
+    m_last_names_ms = GetTickCount64();
 }
 
 void K5Reader::ProcessBoardRequest(K5Device& device, int request)
@@ -107,7 +106,7 @@ void K5Reader::ProcessBoardRequest(K5Device& device, int request)
             UpdateBoardIndex(now);
         else
             UpdateBoardIndex(target);
-        LoadBoardNamesIfNeeded(device);
+        LoadBoardNames(device);
     }
 }
 
@@ -131,6 +130,11 @@ void K5Reader::WorkerLoop()
         if (board_request != -1 && EnsureOpen(device))
         {
             ProcessBoardRequest(device, board_request);
+            device.Close();
+        }
+        if (m_names_request.exchange(false) && EnsureOpen(device))
+        {
+            LoadBoardNames(device);
             device.Close();
         }
 
@@ -179,14 +183,16 @@ void K5Reader::WorkerLoop()
             if (board_index >= 0)
             {
                 UpdateBoardIndex(board_index);
-                bool names_loaded;
+                bool names_due = false;
+                const ULONGLONG tnow = GetTickCount64();
                 {
                     std::lock_guard<std::mutex> lock(m_board_mutex);
-                    names_loaded = m_board.names_loaded;
+                    names_due = !m_board.names_loaded || m_last_names_ms == 0 ||
+                                tnow - m_last_names_ms >= 15000;
                 }
-                if (!names_loaded && EnsureOpen(device))
+                if (names_due && EnsureOpen(device))
                 {
-                    LoadBoardNamesIfNeeded(device);
+                    LoadBoardNames(device);
                     device.Close();
                 }
             }

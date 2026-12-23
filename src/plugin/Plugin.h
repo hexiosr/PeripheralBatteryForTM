@@ -67,6 +67,7 @@ public:
     int K5BoardIndex() const;
     void RequestK5BoardCycle();
     void RequestK5BoardSelect(int index);
+    void RequestK5BoardNamesRefresh();
     // 全部设备取消勾选：任务栏保留占位项，否则条目消失就无法右键打开设置
     bool Placeholder() const;
 

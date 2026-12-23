@@ -157,7 +157,6 @@ int g_cur_dev = 0;
 int g_cur_tab = 0;
 std::wstring g_board_ui_key;
 bool g_board_ui_key_valid = false;
-int g_board_ui_tries = 0;
 
 HFONT g_font_base = nullptr;
 HFONT g_font_small = nullptr;
@@ -1484,6 +1483,8 @@ void SyncDetailVisible(HWND hDlg)
             InvalidateRect(GetDlgItem(hDlg, IDC_BOARD0 + i), nullptr, FALSE);
         g_board_ui_key = BoardUiKey();
         g_board_ui_key_valid = true;
+        // 进入板载页时重读一次名称：网页驱动里刚改名的配置能马上反映出来。
+        Plugin::Instance().RequestK5BoardNamesRefresh();
     }
     show(IDC_TAB_BOARD, g_cur_dev == 4);
     show(IDC_DEV_RESET, appearance);
@@ -2243,6 +2244,15 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
         return TRUE;
 
+    case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE && g_cur_tab == 2)
+        {
+            // 从网页驱动切回来时立刻重读名称；在下一拍比较到变化后重画。
+            Plugin::Instance().RequestK5BoardNamesRefresh();
+            g_board_ui_key_valid = false;
+        }
+        break;
+
     case WM_LBUTTONDOWN:
         {
             POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
@@ -2538,9 +2548,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (Plugin::Instance().K5BoardIndex() != target)
                 {
                     Plugin::Instance().RequestK5BoardSelect(target);
-                    g_board_ui_tries = 0;
-                    // 只在等待切换确认的这几百毫秒里轮询；成功后立即停表并重画。
-                    SetTimer(hwnd, kBoardPollTimer, 150, nullptr);
                 }
                 return TRUE;
             }
@@ -2678,24 +2685,20 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == kBoardPollTimer)
         {
-            // 点开关后短促确认一次；确认到新状态就停表，不再长期轮询。
-            if (g_cur_tab != 2)
+            // 低频只读比较：板载索引 / 名称有变化才重画（网页驱动改名也能跟上）。
+            // 没有变化时只做两次字符串快照比较，不触发任何绘制。
+            if (g_cur_tab == 2)
             {
-                KillTimer(hwnd, kBoardPollTimer);
-                return TRUE;
+                const std::wstring key = BoardUiKey();
+                if (!g_board_ui_key_valid || key != g_board_ui_key)
+                {
+                    g_board_ui_key = key;
+                    g_board_ui_key_valid = true;
+                    for (int i = 0; i < kBoardCount; ++i)
+                        InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
             }
-            const std::wstring key = BoardUiKey();
-            if (!g_board_ui_key_valid || key != g_board_ui_key)
-            {
-                g_board_ui_key = key;
-                g_board_ui_key_valid = true;
-                for (int i = 0; i < kBoardCount; ++i)
-                    InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
-                InvalidateRect(hwnd, nullptr, FALSE);
-                KillTimer(hwnd, kBoardPollTimer);
-            }
-            else if (++g_board_ui_tries >= 30)
-                KillTimer(hwnd, kBoardPollTimer);
             return TRUE;
         }
         if (wp == kApplyFeedbackTimer)
@@ -3025,12 +3028,12 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     g_cur_dev = DlgOrderAt(0);
     g_cur_tab = 0;
     g_board_ui_key_valid = false;
-    g_board_ui_tries = 0;
     g_hover_btn = nullptr;
     g_hover_row = -1;
     g_apply_feedback = false;
     SyncDetailVisible(hDlg);
     RefreshDeviceList(hDlg);
+    SetTimer(hDlg, kBoardPollTimer, 1000, nullptr);
 
     // 底部按钮
     mk(IDC_OK, L"确定", L.btn_ok_x, L.btn_y, L.btn_ok_w, L.btn_h,

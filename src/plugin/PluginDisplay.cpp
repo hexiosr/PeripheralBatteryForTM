@@ -206,6 +206,11 @@ void Plugin::RequestK5BoardSelect(int index)
     m_k5_reader.RequestBoardSelect(index);
 }
 
+void Plugin::RequestK5BoardNamesRefresh()
+{
+    m_k5_reader.RequestBoardNamesRefresh();
+}
+
 
 // 任务栏数值：普通设备显示百分比；只有粗档的设备（G7 Pro）用电池图标
 //  ▮▮▮▮ = 满   ▮▮▮▯ = 高   ▮▮▯▯ = 中   ▮▯▯▯ = 低   ⚡ 后缀 = 充电中

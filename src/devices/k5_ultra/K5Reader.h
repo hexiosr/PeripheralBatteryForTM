@@ -34,6 +34,8 @@ public:
     // 只改原子请求位，不在这里碰 HID，避免卡住 UI 线程。
     void RequestBoardCycle();
     void RequestBoardSelect(int index);
+    // 请求重读三套板载名称（网页驱动改名 / 打开设置页时用）。
+    void RequestBoardNamesRefresh();
 
     static constexpr int kBoardCycleRequest = 3;
 
@@ -42,11 +44,13 @@ protected:
 
 private:
     void ProcessBoardRequest(K5Device& device, int request);
-    void LoadBoardNamesIfNeeded(K5Device& device);
+    void LoadBoardNames(K5Device& device);
     void UpdateBoardIndex(int index);
 
     // 待处理请求：-1 无，0..2 选哪一套，3 循环下一套
     std::atomic<int> m_board_request{ -1 };
+    std::atomic<bool> m_names_request{ false };
+    ULONGLONG m_last_names_ms = 0; // 仅在后台线程访问
     mutable std::mutex m_board_mutex;
     K5BoardState m_board;
 };
