@@ -925,13 +925,20 @@ int RefCardHeightForRows(int rows)
 
 // ---- 背景、卡片、文字绘制 ----
 
-// 点击“应用”后的短暂成功提示：底部左侧出现绿色对勾和文字，按钮本身也切到“已应用”。
+// 点击“应用”后的短暂成功提示：底部左侧现在是“全部恢复默认”按钮，提示放在
+// 它和右侧“应用”按钮之间的空白里，避免被子窗口盖住；按钮本身也切到“已应用”。
 void DrawApplyToast(HDC dc)
 {
     if (!g_apply_feedback)
         return;
     const int d = S(18);
-    const int x = g_lay.bottom_x + S(4);
+    const int text_w = MeasureText(dc, g_font_base, L"设置已应用");
+    const int toast_w = d + S(8) + text_w;
+    const int gap_left = g_lay.g_reset_x + g_lay.g_reset_w + S(16);
+    const int gap_right = g_lay.btn_apply_x - S(16);
+    int x = gap_left + (gap_right - gap_left - toast_w) / 2;
+    if (x < gap_left)
+        x = gap_left;
     const int y = g_lay.btn_y + (g_lay.btn_h - d) / 2;
     if (GdiplusToken())
     {
