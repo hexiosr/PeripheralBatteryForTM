@@ -85,16 +85,17 @@ void K5Reader::LoadBoardNames(K5Device& device)
 
 void K5Reader::ProcessBoardRequest(K5Device& device, int request)
 {
-    int current = -1;
-    if (!device.QueryBoardIndex(current, m_stop))
-    {
-        std::lock_guard<std::mutex> lock(m_board_mutex);
-        current = m_board.index;
-    }
-
     int target = request;
     if (request == kBoardCycleRequest)
+    {
+        int current = -1;
+        if (!device.QueryBoardIndex(current, m_stop))
+        {
+            std::lock_guard<std::mutex> lock(m_board_mutex);
+            current = m_board.index;
+        }
         target = (current < 0) ? 0 : (current + 1) % 3;
+    }
     if (target < 0 || target > 2)
         return;
 

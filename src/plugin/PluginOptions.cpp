@@ -157,6 +157,16 @@ int g_cur_dev = 0;
 int g_cur_tab = 0;
 std::wstring g_board_ui_key;
 bool g_board_ui_key_valid = false;
+int g_board_ui_pending = -1;          // 已点击、等待后台确认的板载索引
+ULONGLONG g_board_ui_pending_since = 0;
+
+int BoardUiSelected()
+{
+    // 点击后先按目标索引显示，不等 HID 读回；后台确认失败才回退。
+    if (g_board_ui_pending >= 0)
+        return g_board_ui_pending;
+    return Plugin::Instance().K5BoardIndex();
+}
 
 HFONT g_font_base = nullptr;
 HFONT g_font_small = nullptr;
@@ -1012,7 +1022,7 @@ void DrawBoardRow(const DRAWITEMSTRUCT* dis)
     const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
     const bool hover = (g_hover_btn == dis->hwndItem) && !disabled;
     const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
-    const int cur = Plugin::Instance().K5BoardIndex();
+    const int cur = BoardUiSelected();
     const bool on = (cur == idx);
     const std::wstring label = Plugin::Instance().K5BoardLabel(idx);
 
@@ -1252,7 +1262,7 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
     {
         DrawTextIn(dc, g_font_section, kInk2, L.content_x, L.board_title_y, L.content_w, S(24),
                    L"板载配置", DT_LEFT | DT_TOP | DT_SINGLELINE);
-        const int cur = Plugin::Instance().K5BoardIndex();
+        const int cur = BoardUiSelected();
         std::wstring sub;
         if (cur >= 0)
             sub = L"当前生效：" + Plugin::Instance().K5BoardLabel(cur);
@@ -1451,6 +1461,8 @@ void SyncDetailVisible(HWND hDlg)
     const bool appearance = (g_cur_tab == 0);
     const bool refresh = (g_cur_tab == 1);
     const bool board = (g_cur_tab == 2);
+    if (!board)
+        g_board_ui_pending = -1;
     auto show = [&](UINT id, bool on)
     {
         HWND w = GetDlgItem(hDlg, id);
@@ -2534,9 +2546,15 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (IsBoardControl(id) && (code == BN_CLICKED || code == BN_DOUBLECLICKED))
             {
                 const int target = (int)id - (int)IDC_BOARD0;
-                if (Plugin::Instance().K5BoardIndex() != target)
+                if (BoardUiSelected() != target)
                 {
+                    // 点击即先亮目标开关；真正的 HID 切换在后台线程完成。
+                    g_board_ui_pending = target;
+                    g_board_ui_pending_since = GetTickCount64();
                     Plugin::Instance().RequestK5BoardSelect(target);
+                    for (int i = 0; i < kBoardCount; ++i)
+                        InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
+                    InvalidateRect(hwnd, nullptr, FALSE);
                 }
                 return TRUE;
             }
@@ -2683,8 +2701,21 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             // 没有变化时只做两次字符串快照比较，不触发任何绘制。
             if (g_cur_tab == 2)
             {
+                bool force_redraw = false;
+                const int actual = Plugin::Instance().K5BoardIndex();
+                if (g_board_ui_pending >= 0)
+                {
+                    if (actual == g_board_ui_pending)
+                        g_board_ui_pending = -1;
+                    else if (GetTickCount64() - g_board_ui_pending_since >= 5000)
+                    {
+                        // 后台切换超时：回到真实索引，避免开关一直停在目标上。
+                        g_board_ui_pending = -1;
+                        force_redraw = true;
+                    }
+                }
                 const std::wstring key = BoardUiKey();
-                if (!g_board_ui_key_valid || key != g_board_ui_key)
+                if (force_redraw || !g_board_ui_key_valid || key != g_board_ui_key)
                 {
                     g_board_ui_key = key;
                     g_board_ui_key_valid = true;
@@ -3022,6 +3053,8 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     g_cur_dev = DlgOrderAt(0);
     g_cur_tab = 0;
     g_board_ui_key_valid = false;
+    g_board_ui_pending = -1;
+    g_board_ui_pending_since = 0;
     g_hover_btn = nullptr;
     g_hover_row = -1;
     g_apply_feedback = false;
