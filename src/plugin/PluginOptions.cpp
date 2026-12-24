@@ -28,6 +28,7 @@ constexpr UINT IDC_RENAME_OK = 604;
 constexpr UINT IDC_RENAME_CANCEL = 605;
 constexpr UINT IDC_DEV_RESET = 606;
 constexpr UINT IDC_TITLE_CLOSE = 607;
+constexpr UINT IDC_RESET_ORDER = 608;
 constexpr UINT_PTR kRenameBlurTimer = 1;
 constexpr UINT_PTR kApplyFeedbackTimer = 2;
 constexpr UINT kApplyFeedbackMs = 1600;
@@ -160,6 +161,7 @@ struct DlgLayout
     int left_title_y = 0, left_sub_y = 0;
     int list_x = 0, list_y = 0, list_w = 0, list_h = 0, row_h = 0;
     int reorder_y = 0, reorder_h = 0, reorder_gap = 0, reorder_w = 0;
+    int reset_order_y = 0, reset_order_h = 0;
     int hint_y = 0, hint_h = 0;
 
     // 右侧设备头部
@@ -2100,9 +2102,11 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.reorder_h = Max2(S(28), thBase + S(14));
     L.reorder_gap = S(8);
     L.reorder_w = (L.list_w - L.reorder_gap) / 2;
+    L.reset_order_h = L.reorder_h;
     L.hint_h = thSmall * 2 + S(2);
     L.hint_y = L.left_y + L.left_h - L.left_pad - L.hint_h;
-    L.reorder_y = L.hint_y - S(10) - L.reorder_h;
+    L.reset_order_y = L.hint_y - S(10) - L.reset_order_h;
+    L.reorder_y = L.reset_order_y - L.reorder_gap - L.reorder_h;
     L.list_h = L.reorder_y - S(10) - L.list_y;
     L.row_h = L.list_h / kDeviceCount;
 
@@ -2118,7 +2122,8 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
         L.right_h = need;
         L.left_h = L.right_h;
         L.hint_y = L.left_y + L.left_h - L.left_pad - L.hint_h;
-        L.reorder_y = L.hint_y - S(10) - L.reorder_h;
+        L.reset_order_y = L.hint_y - S(10) - L.reset_order_h;
+        L.reorder_y = L.reset_order_y - L.reorder_gap - L.reorder_h;
         L.list_h = L.reorder_y - S(10) - L.list_y;
         L.row_h = L.list_h / kDeviceCount;
     }
@@ -3646,6 +3651,18 @@ void UpdateDeviceListButtons(HWND hDlg)
     const int row = CurrentDeviceRow(hDlg);
     EnableWindow(GetDlgItem(hDlg, IDC_UP), row > 0);
     EnableWindow(GetDlgItem(hDlg, IDC_DOWN), row < kDeviceCount - 1);
+    Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+    bool order_default = (self != nullptr);
+    if (self)
+    {
+        for (int i = 0; i < kDeviceCount; ++i)
+            if (self->DlgOrderAt(i) != kDefaultOrder[i])
+            {
+                order_default = false;
+                break;
+            }
+    }
+    EnableWindow(GetDlgItem(hDlg, IDC_RESET_ORDER), !order_default);
 }
 
 // 自绘设备栏不再依赖原生 LISTBOX：重绘由自己的窗口过程整块双缓冲完成，
@@ -5339,6 +5356,16 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 SetFocus(GetDlgItem(hwnd, IDC_DEVLIST));
                 return TRUE;
             }
+            if (id == IDC_RESET_ORDER && code == BN_CLICKED)
+            {
+                if (self)
+                {
+                    self->DlgRestoreDefaultOrder();
+                    RefreshDeviceList(hwnd);
+                }
+                SetFocus(GetDlgItem(hwnd, IDC_DEVLIST));
+                return TRUE;
+            }
             if (id == IDC_RENAME && code == BN_CLICKED)
             {
                 BeginRename(hwnd);
@@ -5867,6 +5894,10 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
            BS_OWNERDRAW | WS_TABSTOP);
         mk(IDC_DOWN, L"下移", L.list_x + L.reorder_w + L.reorder_gap, L.reorder_y,
            L.reorder_w, L.reorder_h, BS_OWNERDRAW | WS_TABSTOP);
+        if (HWND reset_order = mk(IDC_RESET_ORDER, L"恢复默认排序", L.list_x, L.reset_order_y,
+                                  L.list_w, L.reset_order_h, BS_OWNERDRAW | WS_TABSTOP))
+            addTip(reset_order,
+                   L"把设备列表恢复为默认顺序，不影响勾选、名称和其他设置。");
     }
 
     // 右侧头部与页签

@@ -86,6 +86,7 @@ public:
     int DlgOrderAt(int i) const { return m_dlg_order[i]; }
     void DlgMoveUp(int dev);
     void DlgMoveDown(int dev);
+    void DlgRestoreDefaultOrder();
     void DlgRestoreDefault();
     void SaveConfig();
 

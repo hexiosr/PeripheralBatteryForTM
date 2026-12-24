@@ -302,6 +302,12 @@ void Plugin::DlgMoveDown(int dev)
     }
 }
 
+void Plugin::DlgRestoreDefaultOrder()
+{
+    for (int i = 0; i < kDeviceCount; ++i)
+        m_dlg_order[i] = kDefaultOrder[i];
+}
+
 void Plugin::DlgRestoreDefault()
 {
     for (int d = 0; d < kDeviceCount; ++d)
