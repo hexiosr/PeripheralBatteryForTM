@@ -36,6 +36,7 @@ struct DisplaySnapshot
     // K5 Ultra 板载配置：index 为当前生效的 0..2（-1 = 尚未读到）
     int k5_board_index = -1;
     std::wstring k5_board_names[3];
+    bool k5_online = false; // 检测到在线的 K5 Ultra
 };
 
 class Plugin : public ITMPlugin
@@ -65,6 +66,7 @@ public:
     // K5 Ultra 板载配置：显示名（空名用「板载N」兜底）、当前索引、切换请求
     std::wstring K5BoardLabel(int index) const;
     int K5BoardIndex() const;
+    bool K5BoardOnline() const; // 是否检测到在线的 K5 Ultra（未检测到时不允许切换板载）
     void RequestK5BoardCycle();
     void RequestK5BoardSelect(int index);
     void RequestK5BoardNamesRefresh();

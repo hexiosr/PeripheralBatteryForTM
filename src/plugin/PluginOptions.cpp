@@ -18,6 +18,7 @@
 namespace {
 
 constexpr UINT IDC_DEVLIST = 500;
+constexpr UINT IDC_BOARDLIST = 501;
 constexpr UINT IDC_UP = 600;
 constexpr UINT IDC_DOWN = 601;
 constexpr UINT IDC_RESET = 602;
@@ -35,7 +36,6 @@ constexpr UINT IDC_APPLY = 702;
 constexpr UINT IDC_TAB_APP = 710;
 constexpr UINT IDC_TAB_REF = 711;
 constexpr UINT IDC_TAB_BOARD = 712;
-constexpr UINT IDC_BOARD0 = 990;     // 990..992：K5 Ultra 三套板载配置
 constexpr int kBoardCount = 3;
 constexpr UINT_PTR kBoardPollTimer = 3;
 
@@ -45,7 +45,6 @@ constexpr UINT IDC_NUM0 = 880;      // 880..899：外观数值 dev*4 + i
 constexpr UINT IDC_NOREAD0 = 910;   // 910..914：无数据时显示的文本
 constexpr UINT IDC_SHOW_SEP = 916;
 constexpr UINT IDC_DBLCLICK_OPEN = 917;
-constexpr UINT IDC_K5_DBLCLICK_CYCLE = 918;
 constexpr UINT IDC_SHOWPCT0 = 920;  // 920..924：显示百分号
 constexpr UINT IDC_LAY0 = 930;      // 930..931：设备间距 / 左右边距
 constexpr UINT IDC_COLOR0 = 950;    // 950..979：外观配色 dev*6 + slot
@@ -71,6 +70,7 @@ const COLORREF kDialogBg = RGB(243, 246, 251);  // 统一的浅灰蓝窗口底�
 const COLORREF kWarm = RGB(180, 83, 9);
 constexpr DWORD kDlgStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | WS_CLIPCHILDREN;
 constexpr const wchar_t* kDeviceListClass = L"PeripheralBattery.DeviceList";
+constexpr const wchar_t* kBoardListClass = L"PeripheralBattery.BoardList";
 
 // ---- 缩放与尺寸 ----
 int g_dpi = 96;
@@ -82,7 +82,7 @@ struct DlgLayout
 {
     int w = 0, h = 0;
     int margin = 0;
-    int field_h = 0, field_inset = 0, edit_h = 0;
+    int field_h = 0, field_inset = 0;
 
     // 三张主卡片
     int left_x = 0, left_y = 0, left_w = 0, left_h = 0, left_pad = 0;
@@ -117,7 +117,7 @@ struct DlgLayout
     int sec2_title_y = 0, sec2_card_y = 0, sec2_card_h = 0;
     int color_head_y = 0, color_row_y[2] = {};
     int color_lbl_x = 0, color_lbl_w = 0;
-    int color_chip_x[3] = {}, color_chip_w = 0, color_chip_h = 0, color_chip_gap = 0;
+    int color_chip_x[3] = {}, color_chip_w = 0, color_chip_h = 0;
 
     int bottom_row_y = 0, bottom_row_h = 0;
     int showpct_x = 0, showpct_y = 0, showpct_w = 0, showpct_h = 0;
@@ -127,19 +127,18 @@ struct DlgLayout
     // 刷新策略页
     int ref_title_y = 0, ref_sub_y = 0, ref_card_y = 0, ref_card_h = 0;
     int ref_x[2] = {}, ref_field_w = 0;
-    int ref_lbl_y[8] = {}, ref_field_y[8] = {}, ref_rows = 0;
+    int ref_lbl_y[8] = {}, ref_field_y[8] = {};
     int ref_callout_y = 0, ref_callout_h = 0;
     int ref_callout_pad = 0, ref_callout_icon = 0, ref_callout_text_x = 0;
     int ref_callout_text_w = 0, ref_callout_title_h = 0, ref_callout_body_h = 0;
 
-    // 板载配置页（K5 Ultra）
-    int board_title_y = 0, board_sub_y = 0, board_card_y = 0, board_card_h = 0;
-    int board_row_y[3] = {}, board_row_h = 0, board_row_gap = 0, board_row_x = 0, board_row_w = 0;
-    int board_toggle_x = 0, board_toggle_y = 0, board_toggle_w = 0, board_toggle_h = 0;
-    int board_hint_y = 0, board_hint_h = 0;
+    // 板载配置页（K5 Ultra）：标题/副标题由父窗口画，行交给自绘的板载列表子窗口
+    int board_title_y = 0, board_sub_y = 0;
+    int board_list_x = 0, board_list_y = 0, board_list_w = 0, board_list_h = 0;
+    int board_slot_h = 0;
 
     // 底部全局布局
-    int g_cap_x = 0, g_cap_y = 0, g_cap_w = 0;
+    int g_cap_x = 0, g_cap_w = 0;
     int g_lbl_x[2] = {}, g_lbl_w = 0, g_ed_x[2] = {}, g_ed_w = 0;
     int g_field_y = 0, g_field_h = 0;
     int g_tog_x[2] = {}, g_tog_w[2] = {}, g_tog_y = 0, g_tog_h = 0;
@@ -159,6 +158,9 @@ std::wstring g_board_ui_key;
 bool g_board_ui_key_valid = false;
 int g_board_ui_pending = -1;          // 已点击、等待后台确认的板载索引
 ULONGLONG g_board_ui_pending_since = 0;
+int g_board_hover_row = -1;           // 板载列表悬停行（0..2 板载，3 开关行）
+int g_board_focus_row = -1;           // 键盘焦点行
+bool g_board_dblclick_cycle = true;   // 对话框工作副本：双击 K5 Ultra 电量段切换板载
 
 int BoardUiSelected()
 {
@@ -166,6 +168,12 @@ int BoardUiSelected()
     if (g_board_ui_pending >= 0)
         return g_board_ui_pending;
     return Plugin::Instance().K5BoardIndex();
+}
+
+// 没检测到在线的 K5 Ultra 时板载页只给提示，不允许切换。
+bool BoardAvailable()
+{
+    return Plugin::Instance().K5BoardOnline();
 }
 
 HFONT g_font_base = nullptr;
@@ -270,10 +278,6 @@ const wchar_t* const kNoReadLabel = L"无数据时显示";
 const wchar_t* const kRefCalloutTitle = L"什么时候会查询电量";
 const wchar_t* const kRefCalloutBody =
     L"正在使用时按「刷新间隔」查询；\n闲置后第一次操作会被视为唤醒，并立刻查询一次。";
-const wchar_t* const kBoardHint =
-    L"一次只能启用一套：打开另一个开关，当前这套会自动关闭。"
-    L"切换会直接写入鼠标并立即生效，任务栏上 K5 Ultra 后面的 [名称] 会同步更新。"
-    L"\n开启「双击 K5 Ultra 电量段切换板载」后，双击任务栏电量段可循环切换。";
 
 COLORREF DeviceStyle::* const kColorMembers[kColorCount] = {
     &DeviceStyle::green_dark,   &DeviceStyle::green_light,
@@ -630,11 +634,6 @@ void DrawTag(HDC dc, int x, int y, int w, int h, const wchar_t* text)
 
 // ---- 颜色选择/格式化 ----
 
-COLORREF DarkenColor(COLORREF c)
-{
-    return RGB(GetRValue(c) * 3 / 4, GetGValue(c) * 3 / 4, GetBValue(c) * 3 / 4);
-}
-
 COLORREF ChipTextColor(COLORREF c)
 {
     const int luma = ((int)GetRValue(c) * 299 + (int)GetGValue(c) * 587 + (int)GetBValue(c) * 114) / 1000;
@@ -660,7 +659,6 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     // 圆角为 12px、描边 1.5px：内嵌 5px 才能让子 EDIT 的方角完全
     // 落在圆角内，不会在左上角盖掉一小段描边（看起来像白色缺口）。
     L.field_inset = S(5);
-    L.edit_h = L.field_h - L.field_inset * 2;
     L.bottom_pad = S(compact ? 12 : 16);
 
     // 先算出底部全局布局行需要的宽度，必要时把窗口加宽。
@@ -775,7 +773,6 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     const int chip_area = L.content_w - card_pad * 2 - L.color_lbl_w - S(8);
     L.color_chip_w = (chip_area - chip_gap * 2) / 3;
     L.color_chip_h = S(compact ? 24 : 28);
-    L.color_chip_gap = chip_gap;
     L.color_chip_x[0] = L.color_lbl_x + L.color_lbl_w + S(8);
     L.color_chip_x[1] = L.color_chip_x[0] + L.color_chip_w + chip_gap;
     L.color_chip_x[2] = L.color_chip_x[1] + L.color_chip_w + chip_gap;
@@ -829,7 +826,6 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
                 ++n;
         max_rows = Max2(max_rows, (n + 1) / 2);
     }
-    L.ref_rows = max_rows;
     const int ref_row_gap = S(compact ? 8 : 10);
     const int ref_row_h = thSmall + lbl_gap + L.field_h;
     for (int r = 0; r < max_rows; ++r)
@@ -851,27 +847,18 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     const int refresh_end = L.ref_callout_y + L.ref_callout_h + L.right_pad;
 
     // ---- 板载配置页（K5 Ultra 专属）----
+    // ---- 板载配置页（K5 Ultra 专属）：标题 + 副标题由父窗口绘制，4 行（3 套板载 + 1 个开关）
+    // 交给自绘的板载列表子窗口，行高/高亮/悬停/开关几何与左侧设备列表完全一致 ----
     int by = L.body_y;
     L.board_title_y = by;
     L.board_sub_y = by + thSection + S(2);
     by = L.board_sub_y + thSmall + S(8);
-    L.board_card_y = by;
-    L.board_row_h = S(compact ? 46 : 50);
-    L.board_row_gap = S(compact ? 4 : 4);
-    L.board_row_x = L.content_x;
-    L.board_row_w = L.content_w;
-    for (int i = 0; i < kBoardCount; ++i)
-        L.board_row_y[i] = by + i * (L.board_row_h + L.board_row_gap);
-    L.board_card_h = kBoardCount * L.board_row_h + (kBoardCount - 1) * L.board_row_gap;
-    by += L.board_card_h + S(10);
-    L.board_toggle_x = L.content_x;
-    L.board_toggle_y = by;
-    L.board_toggle_w = L.content_w;
-    L.board_toggle_h = Max2(L.field_h, S(28));
-    by += L.board_toggle_h + S(10);
-    L.board_hint_y = by;
-    L.board_hint_h = MeasureWrappedHeight(hdc, g_font_small, L.content_w, kBoardHint);
-    const int board_end = L.board_hint_y + L.board_hint_h + L.right_pad;
+    L.board_list_x = L.content_x - S(2);
+    L.board_list_y = by;
+    L.board_list_w = L.content_w + S(4);
+    L.board_slot_h = S(compact ? 46 : 52);
+    L.board_list_h = (kBoardCount + 1) * L.board_slot_h;
+    const int board_end = L.board_list_y + L.board_list_h + L.right_pad;
 
     L.right_h = Max2(Max2(appearance_end, refresh_end), board_end) - L.right_y;
 
@@ -891,6 +878,25 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.list_h = L.reorder_y - S(10) - L.list_y;
     L.row_h = L.list_h / kDeviceCount;
 
+    // 板载列表行高与设备列表保持一致；若 4 行把右卡片撑得更高，就重算左栏行高
+    // （每次迭代按 4/5 比例收敛，几次即可稳定）
+    for (int pass = 0; pass < 6; ++pass)
+    {
+        L.board_slot_h = L.row_h;
+        L.board_list_h = (kBoardCount + 1) * L.board_slot_h;
+        const int need = L.board_list_y + L.board_list_h + L.right_pad - L.right_y;
+        if (need <= L.right_h)
+            break;
+        L.right_h = need;
+        L.left_h = L.right_h;
+        L.hint_y = L.left_y + L.left_h - L.left_pad - L.hint_h;
+        L.reorder_y = L.hint_y - S(10) - L.reorder_h;
+        L.list_h = L.reorder_y - S(10) - L.list_y;
+        L.row_h = L.list_h / kDeviceCount;
+    }
+    L.board_slot_h = L.row_h;
+    L.board_list_h = (kBoardCount + 1) * L.board_slot_h;
+
     // ---- 底部全局布局 ----
     L.bottom_y = L.right_y + L.right_h + S(compact ? 12 : 14);
     L.bottom_x = L.margin;
@@ -899,7 +905,6 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.g_field_h = L.field_h;
     L.g_field_y = L.bottom_y + (L.bottom_h - L.field_h) / 2;
     L.g_cap_x = L.bottom_x + L.bottom_pad;
-    L.g_cap_y = L.bottom_y + (L.bottom_h - thSection) / 2;
     L.g_cap_w = g_cap_w;
     L.g_lbl_w = g_lbl_w;
     L.g_ed_w = g_ed_w;
@@ -1010,93 +1015,314 @@ void DrawApplyToast(HDC dc)
 
 HBRUSH WhiteBrush();
 
-// 板载配置页的三行开关。行样式直接照左侧设备列表：
-// 圆角底色（生效项浅灰蓝底 + 细描边）+ 34px 方块 + 14px 名称 + 36×20 Switch。
-// 三套互斥，只能有一套处于开启状态。
-void DrawBoardRow(const DRAWITEMSTRUCT* dis)
+// ---- 全自绘板载列表（K5 Ultra 板载配置页）----
+// 与左侧设备列表同款：独立子窗口整块双缓冲绘制，悬停/当前生效行用同一组圆角底色和描边，
+// 34px 方形徽标 + g_font_list 名称 + 36×20 Switch，只把设备图标换成板载编号。
+// 前 kBoardCount 行是三套板载（互斥，只有 Switch 是切换热区），
+// 最后一行是「双击 K5 Ultra 电量段切换板载」开关（整行可点）。
+int BoardRowCount()
 {
-    HDC hdc = dis->hDC;
-    const RECT rc = dis->rcItem;
-    const int row_h = rc.bottom - rc.top;
-    const int idx = (int)dis->CtlID - (int)IDC_BOARD0;
-    const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
-    const bool hover = (g_hover_btn == dis->hwndItem) && !disabled;
-    const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
-    const int cur = BoardUiSelected();
-    const bool on = (cur == idx);
-    const std::wstring label = Plugin::Instance().K5BoardLabel(idx);
+    return kBoardCount + 1;
+}
 
-    // 先把整块按钮底清成白色。自绘按钮的默认底色是系统灰色，
-    // 只画圆角内部会把四个角露出来，看起来像灰色残留。
-    FillRect(hdc, &rc, WhiteBrush());
+void BoardRowRect(HWND hwnd, int row, RECT& rc)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    rc.left = cr.left + S(2);
+    rc.right = cr.right - S(2);
+    rc.top = row * g_lay.board_slot_h + S(2);
+    rc.bottom = (row + 1) * g_lay.board_slot_h - S(2);
+}
 
-    // 和 PaintDeviceList 的选中/悬停行完全同一组颜色和圆角。
-    if (GdiplusToken())
-    {
-        Gdiplus::Graphics g(hdc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        if (on)
-        {
-            FillRoundRect(g, (float)rc.left, (float)rc.top,
-                          (float)(rc.right - rc.left), (float)row_h,
-                          (float)S(11), Gp(RGB(240, 244, 249)));
-            Gdiplus::Pen p(Gdiplus::Color(255, 211, 221, 233), 1.0f);
-            StrokeRoundRect(g, (float)rc.left + 0.5f, (float)rc.top + 0.5f,
-                            (float)(rc.right - rc.left) - 1.0f, (float)row_h - 1.0f,
-                            (float)S(11), p);
-        }
-        else if (hover || pressed)
-        {
-            FillRoundRect(g, (float)rc.left, (float)rc.top,
-                          (float)(rc.right - rc.left), (float)row_h,
-                          (float)S(11), Gp(pressed ? RGB(240, 244, 249) : RGB(247, 249, 252)));
-        }
-    }
-
-    // 左侧 34px 方块，沿用 K5 Ultra 在设备列表里的暖色，只把图标换成编号。
-    const int tile = S(34);
-    const int tile_x = rc.left + S(9);
-    const int tile_y = rc.top + (row_h - tile) / 2;
-    COLORREF soft = RGB(254, 243, 199);
-    const COLORREF strong = DeviceStyleFor(4, soft);
-    if (GdiplusToken())
-    {
-        Gdiplus::Graphics g(hdc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        FillRoundRect(g, (float)tile_x, (float)tile_y, (float)tile, (float)tile,
-                      (float)tile * 0.28f, Gp(soft));
-    }
-    wchar_t num[8]{};
-    swprintf(num, 8, L"%d", idx + 1);
-    DrawTextIn(hdc, g_font_list, disabled ? kFaint : strong, tile_x, tile_y, tile, tile, num,
-               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-    // 名称和开关的位置、尺寸、字重也照设备列表行。
+void BoardSwitchRect(HWND hwnd, int row, RECT& rc)
+{
+    RECT rr{};
+    BoardRowRect(hwnd, row, rr);
     const int sw = S(36), sh = S(20);
-    const int sx = rc.right - S(10) - sw;
-    const int sy = rc.top + (row_h - sh) / 2;
-    const int text_x = tile_x + tile + S(10);
-    DrawTextIn(hdc, g_font_list, disabled ? kFaint : kInk, text_x, rc.top,
-               sx - S(10) - text_x, row_h, label.c_str(),
-               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    DrawSwitch(hdc, sx, sy, sw, sh, on);
+    rc.right = rr.right - S(10);
+    rc.left = rc.right - sw;
+    rc.top = rr.top + ((rr.bottom - rr.top) - sh) / 2;
+    rc.bottom = rc.top + sh;
 }
 
-bool IsBoardControl(UINT id)
+void InvalidateBoardRow(HWND hwnd, int row)
 {
-    return id >= IDC_BOARD0 && id < IDC_BOARD0 + (UINT)kBoardCount;
-}
-
-// 板载行的按钮铺满整行，但真正的切换热区只限右侧那枚 Switch。
-// 和 DrawBoardRow 用同一套几何：36×20，距右 10，垂直居中。
-bool BoardSwitchHit(HWND hwnd, POINT pt)
-{
+    if (row < 0 || row >= BoardRowCount())
+        return;
     RECT rc{};
-    GetClientRect(hwnd, &rc);
-    const int sw = S(36), sh = S(20);
-    const int sx = rc.right - S(10) - sw;
-    const int sy = rc.top + ((rc.bottom - rc.top) - sh) / 2;
-    return pt.x >= sx && pt.x < sx + sw && pt.y >= sy && pt.y < sy + sh;
+    BoardRowRect(hwnd, row, rc);
+    InflateRect(&rc, S(1), S(1));
+    InvalidateRect(hwnd, &rc, FALSE);
+}
+
+int BoardRowAt(HWND hwnd, LPARAM lp, POINT* out_pt = nullptr)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+    if (out_pt)
+        *out_pt = pt;
+    if (pt.x < cr.left || pt.x >= cr.right || pt.y < cr.top || pt.y >= cr.bottom)
+        return -1;
+    if (g_lay.board_slot_h <= 0)
+        return -1;
+    const int row = (pt.y - cr.top) / g_lay.board_slot_h;
+    return (row >= 0 && row < BoardRowCount()) ? row : -1;
+}
+
+void RunBoardSwitch(int target)
+{
+    if (target < 0 || target >= kBoardCount)
+        return;
+    if (!BoardAvailable())
+        return;
+    if (BoardUiSelected() == target)
+        return;
+    // 点击即先亮目标开关；真正的 HID 切换在后台线程完成。
+    g_board_ui_pending = target;
+    g_board_ui_pending_since = GetTickCount64();
+    Plugin::Instance().RequestK5BoardSelect(target);
+}
+
+void PaintBoardList(HWND hwnd, HDC dc)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    FillRect(dc, &cr, (HBRUSH)GetStockObject(WHITE_BRUSH));
+
+    const bool avail = BoardAvailable();
+    // 未检测到 K5 Ultra：前三行板载位置改为居中提示（无法切换），
+    // 最后一行的「双击切换板载」开关仍然显示并可以拨动。
+    if (!avail)
+    {
+        const int cx = (cr.left + cr.right) / 2;
+        const int hint_h = kBoardCount * g_lay.board_slot_h;
+        const int cy = cr.top + hint_h / 2;
+        const int icon = S(40);
+        const int top = cy - S(48);
+        if (GdiplusToken())
+        {
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            Gdiplus::SolidBrush ib(Gp(RGB(241, 243, 246)));
+            g.FillEllipse(&ib, (float)(cx - icon / 2), (float)top, (float)icon, (float)icon);
+            Gdiplus::Pen ep(Gdiplus::Color(255, 203, 213, 225), 1.0f);
+            g.DrawEllipse(&ep, (float)(cx - icon / 2) + 0.5f, (float)top + 0.5f,
+                          (float)icon - 1.0f, (float)icon - 1.0f);
+        }
+        DrawTextIn(dc, g_font_section, kMuted, cx - icon / 2, top, icon, icon, L"!",
+                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextIn(dc, g_font_list, kInk, cr.left + S(10), top + icon + S(10),
+                   (cr.right - cr.left) - S(20), S(24), L"未检测到 K5 Ultra，无法切换板载配置",
+                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DrawTextIn(dc, g_font_small, kMuted, cr.left + S(10), top + icon + S(36),
+                   (cr.right - cr.left) - S(20), S(22), L"请确认鼠标已连接并处于唤醒状态",
+                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+    const int cur = BoardUiSelected();
+    for (int row = 0; row < BoardRowCount(); ++row)
+    {
+        if (!avail && row < kBoardCount)
+            continue;
+        RECT rc{};
+        BoardRowRect(hwnd, row, rc);
+        const int row_h = rc.bottom - rc.top;
+        const bool is_toggle = (row == kBoardCount);
+        const bool on = is_toggle ? g_board_dblclick_cycle : (cur == row);
+        const bool hov = (row == g_board_hover_row) || (row == g_board_focus_row);
+        const bool active = !is_toggle && cur == row;
+
+        if (GdiplusToken())
+        {
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            if (active)
+            {
+                FillRoundRect(g, (float)rc.left, (float)rc.top,
+                              (float)(rc.right - rc.left), (float)row_h,
+                              (float)S(11), Gp(RGB(240, 244, 249)));
+                Gdiplus::Pen p(Gdiplus::Color(255, 211, 221, 233), 1.0f);
+                StrokeRoundRect(g, (float)rc.left + 0.5f, (float)rc.top + 0.5f,
+                                (float)(rc.right - rc.left) - 1.0f, (float)row_h - 1.0f,
+                                (float)S(11), p);
+            }
+            else if (hov)
+            {
+                FillRoundRect(g, (float)rc.left, (float)rc.top,
+                              (float)(rc.right - rc.left), (float)row_h,
+                              (float)S(11), Gp(RGB(247, 249, 252)));
+            }
+        }
+
+        RECT sr{};
+        BoardSwitchRect(hwnd, row, sr);
+        if (is_toggle)
+        {
+            const int text_x = rc.left + S(9);
+            const int text_w = sr.left - S(10) - text_x;
+            DrawTextIn(dc, g_font_base, hov ? kAccentDark : kInk2, text_x, rc.top, text_w, row_h,
+                       kK5DblClickLabel, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+        else
+        {
+            // 左侧 34px 方块沿用 K5 Ultra 在设备列表里的暖色，只把图标换成编号。
+            const int tile = S(34);
+            const int tile_x = rc.left + S(9);
+            const int tile_y = rc.top + (row_h - tile) / 2;
+            COLORREF soft = RGB(254, 243, 199);
+            const COLORREF strong = DeviceStyleFor(4, soft);
+            if (GdiplusToken())
+            {
+                Gdiplus::Graphics g(dc);
+                g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                FillRoundRect(g, (float)tile_x, (float)tile_y, (float)tile, (float)tile,
+                              (float)tile * 0.28f, Gp(soft));
+            }
+            wchar_t num[8]{};
+            swprintf(num, 8, L"%d", row + 1);
+            DrawTextIn(dc, g_font_list, strong, tile_x, tile_y, tile, tile, num,
+                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+            const std::wstring label = Plugin::Instance().K5BoardLabel(row);
+            const int text_x = tile_x + tile + S(10);
+            const int text_w = sr.left - S(10) - text_x;
+            DrawTextIn(dc, g_font_list, kInk, text_x, rc.top, text_w, row_h, label.c_str(),
+                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+        DrawSwitch(dc, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, on);
+    }
+}
+
+LRESULT CALLBACK BoardListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    const HWND hDlg = GetParent(hwnd);
+    switch (msg)
+    {
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_PAINT:
+        {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            const int w = rc.right, h = rc.bottom;
+            HDC mem = CreateCompatibleDC(hdc);
+            HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            PaintBoardList(hwnd, mem);
+            BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+    case WM_MOUSEMOVE:
+        {
+            int row = BoardRowAt(hwnd, lp);
+            if (!BoardAvailable() && row < kBoardCount)
+                row = -1; // 未检测到设备时前三行只是提示，不参与悬停高亮
+            if (row != g_board_hover_row)
+            {
+                const int old = g_board_hover_row;
+                g_board_hover_row = row;
+                InvalidateBoardRow(hwnd, old);
+                InvalidateBoardRow(hwnd, row);
+            }
+            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+            return 0;
+        }
+
+    case WM_MOUSELEAVE:
+        if (g_board_hover_row != -1)
+        {
+            const int old = g_board_hover_row;
+            g_board_hover_row = -1;
+            InvalidateBoardRow(hwnd, old);
+        }
+        return 0;
+
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        {
+            POINT pt{};
+            const int row = BoardRowAt(hwnd, lp, &pt);
+            if (row < 0)
+                return 0;
+            SetFocus(hwnd);
+            if (row == kBoardCount)
+            {
+                // 双击切换开关与设备是否在线无关，始终可以拨动。
+                g_board_dblclick_cycle = !g_board_dblclick_cycle;
+                InvalidateBoardRow(hwnd, row);
+                return 0;
+            }
+            if (!BoardAvailable())
+                return 0;
+            RECT sr{};
+            BoardSwitchRect(hwnd, row, sr);
+            if (PtInRect(&sr, pt))
+            {
+                // 和以前一样：行内其它位置不切换，只有右侧 Switch 是热区。
+                RunBoardSwitch(row);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                InvalidateRect(hDlg, nullptr, FALSE);
+            }
+            return 0;
+        }
+
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+
+    case WM_GETDLGCODE:
+        return DLGC_WANTARROWS;
+
+    case WM_KEYDOWN:
+        if (wp == VK_UP || wp == VK_DOWN)
+        {
+            const int total = BoardRowCount();
+            int row = (g_board_focus_row < 0) ? 0 : g_board_focus_row;
+            row += (wp == VK_UP) ? -1 : 1;
+            if (row < 0)
+                row = 0;
+            if (row >= total)
+                row = total - 1;
+            if (row != g_board_focus_row)
+            {
+                const int old = g_board_focus_row;
+                g_board_focus_row = row;
+                InvalidateBoardRow(hwnd, old);
+                InvalidateBoardRow(hwnd, row);
+            }
+            return 0;
+        }
+        if (wp == VK_SPACE || wp == VK_RETURN)
+        {
+            const int row = g_board_focus_row;
+            if (row == kBoardCount)
+            {
+                g_board_dblclick_cycle = !g_board_dblclick_cycle;
+                InvalidateBoardRow(hwnd, row);
+            }
+            else if (row >= 0 && row < kBoardCount && BoardAvailable())
+            {
+                RunBoardSwitch(row);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                InvalidateRect(hDlg, nullptr, FALSE);
+            }
+            return 0;
+        }
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 void PaintAll(HWND hDlg, HDC dc, int w, int h)
@@ -1150,10 +1376,9 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
     bool any = false;
     for (int d = 0; d < kDeviceCount; ++d)
         any = any || self->DlgShowFor(d);
-    DrawTextIn(dc, g_font_small, any ? kMuted : kWarm, L.list_x, L.hint_y, L.list_w, L.hint_h,
-               any ? L"选择设备后在右侧编辑"
-                   : L"全部已关闭，任务栏只显示占位项",
-               DT_LEFT | DT_TOP | DT_WORDBREAK);
+    if (!any)
+        DrawTextIn(dc, g_font_small, kWarm, L.list_x, L.hint_y, L.list_w, L.hint_h,
+                   L"全部已关闭，任务栏只显示占位项", DT_LEFT | DT_TOP | DT_WORDBREAK);
 
     // 右侧设备标题、类别、重命名框
     const bool renaming = (g_name_edit != nullptr);
@@ -1264,14 +1489,14 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
                    L"板载配置", DT_LEFT | DT_TOP | DT_SINGLELINE);
         const int cur = BoardUiSelected();
         std::wstring sub;
-        if (cur >= 0)
+        if (!BoardAvailable())
+            sub = L"未检测到 K5 Ultra，无法切换板载配置。";
+        else if (cur >= 0)
             sub = L"当前生效：" + Plugin::Instance().K5BoardLabel(cur);
         else
             sub = L"未读取到 K5 Ultra，请确认它已连接并处于唤醒状态。";
         DrawTextIn(dc, g_font_small, kMuted, L.content_x, L.board_sub_y, L.content_w, S(20),
                    sub.c_str(), DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
-        DrawTextIn(dc, g_font_small, kMuted, L.content_x, L.board_hint_y, L.content_w,
-                   L.board_hint_h, kBoardHint, DT_LEFT | DT_TOP | DT_WORDBREAK);
     }
 
     // 底部全局布局
@@ -1337,7 +1562,9 @@ void FillAdvancedFields(HWND hDlg, const RefreshConfig& r, const LayoutConfig& l
         SetIntText(GetDlgItem(hDlg, IDC_LAY0 + i), lay.*kLayoutFields[i].member);
     SetToggleState(GetDlgItem(hDlg, IDC_SHOW_SEP), lay.show_sep);
     SetToggleState(GetDlgItem(hDlg, IDC_DBLCLICK_OPEN), lay.dblclick_open);
-    SetToggleState(GetDlgItem(hDlg, IDC_K5_DBLCLICK_CYCLE), lay.k5_dblclick_cycle);
+    g_board_dblclick_cycle = lay.k5_dblclick_cycle;
+    if (HWND bl = GetDlgItem(hDlg, IDC_BOARDLIST))
+        InvalidateRect(bl, nullptr, FALSE);
 
     for (int dev = 0; dev < kDeviceCount; ++dev)
     {
@@ -1444,7 +1671,9 @@ void RefreshLabelTips(HWND hDlg)
 // 不再每 500ms 无条件刷新（那会让三行开关一闪一闪）。
 std::wstring BoardUiKey()
 {
-    std::wstring key = std::to_wstring(Plugin::Instance().K5BoardIndex());
+    std::wstring key = Plugin::Instance().K5BoardOnline() ? L"1" : L"0";
+    key.push_back(L'\x1f');
+    key += std::to_wstring(Plugin::Instance().K5BoardIndex());
     for (int i = 0; i < kBoardCount; ++i)
     {
         key.push_back(L'\x1f');
@@ -1486,13 +1715,12 @@ void SyncDetailVisible(HWND hDlg)
     }
     for (int i = 0; i < kRefFieldsCount; ++i)
         show(IDC_REF0 + i, refresh && kRefFields[i].dev == g_cur_dev);
-    for (int i = 0; i < kBoardCount; ++i)
-        show(IDC_BOARD0 + i, board);
-    show(IDC_K5_DBLCLICK_CYCLE, board);
+    show(IDC_BOARDLIST, board);
     if (board)
     {
-        for (int i = 0; i < kBoardCount; ++i)
-            InvalidateRect(GetDlgItem(hDlg, IDC_BOARD0 + i), nullptr, FALSE);
+        g_board_hover_row = -1;
+        g_board_focus_row = -1;
+        InvalidateRect(GetDlgItem(hDlg, IDC_BOARDLIST), nullptr, FALSE);
         g_board_ui_key = BoardUiKey();
         g_board_ui_key_valid = true;
     }
@@ -1587,7 +1815,7 @@ bool ReadAdvancedFields(HWND hDlg)
             return false;
     lay.show_sep = GetToggle(hDlg, IDC_SHOW_SEP);
     lay.dblclick_open = GetToggle(hDlg, IDC_DBLCLICK_OPEN);
-    lay.k5_dblclick_cycle = GetToggle(hDlg, IDC_K5_DBLCLICK_CYCLE);
+    lay.k5_dblclick_cycle = g_board_dblclick_cycle;
 
     DeviceStyle styles[kDeviceCount];
     for (int dev = 0; dev < kDeviceCount; ++dev)
@@ -1801,46 +2029,13 @@ LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         InvalidateRect(hwnd, nullptr, FALSE);
         break;
     case WM_MOUSEMOVE:
+        if (g_hover_btn != hwnd)
         {
-            const UINT id = (UINT)GetDlgCtrlID(hwnd);
-            if (IsBoardControl(id))
-            {
-                POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-                if (!BoardSwitchHit(hwnd, pt))
-                {
-                    if (g_hover_btn == hwnd)
-                    {
-                        g_hover_btn = nullptr;
-                        InvalidateRect(hwnd, nullptr, FALSE);
-                    }
-                    break;
-                }
-            }
-            if (g_hover_btn != hwnd)
-            {
-                g_hover_btn = hwnd;
-                InvalidateRect(hwnd, nullptr, FALSE);
-                TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
-                TrackMouseEvent(&tme);
-            }
+            g_hover_btn = hwnd;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
         }
-        break;
-    case WM_LBUTTONDOWN:
-    case WM_LBUTTONDBLCLK:
-        {
-            const UINT id = (UINT)GetDlgCtrlID(hwnd);
-            if (IsBoardControl(id))
-            {
-                POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-                // 行内其它位置不按下、不捕获、不触发 BN_CLICKED。
-                if (!BoardSwitchHit(hwnd, pt))
-                    return 0;
-            }
-        }
-        break;
-    case WM_LBUTTONUP:
-        if (IsBoardControl((UINT)GetDlgCtrlID(hwnd)) && GetCapture() != hwnd)
-            return 0;
         break;
     case WM_MOUSELEAVE:
         if (g_hover_btn == hwnd)
@@ -1856,7 +2051,6 @@ LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 bool IsToggleId(UINT id)
 {
     return id == IDC_SHOW_SEP || id == IDC_DBLCLICK_OPEN ||
-           id == IDC_K5_DBLCLICK_CYCLE ||
            (id >= IDC_SHOWPCT0 && id < IDC_SHOWPCT0 + (UINT)kDeviceCount);
 }
 
@@ -2158,7 +2352,7 @@ HBRUSH FieldBgBrush()
 
 // 输入框只画在内侧 3px 的圆角里；让整个圆角字段（包括边框）都可点击，
 // 点击标签/卡片空白时则把焦点移走，从而退出输入态并保留已输入的值。
-UINT FieldAtPoint(HWND hDlg, POINT pt)
+UINT FieldAtPoint(POINT pt)
 {
     const DlgLayout& L = g_lay;
     auto inside = [&](int x, int y, int w, int h)
@@ -2257,7 +2451,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN:
         {
             POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-            const UINT id = FieldAtPoint(hwnd, pt);
+            const UINT id = FieldAtPoint(pt);
             HWND target = id ? GetDlgItem(hwnd, id) : hwnd;
             if (target && GetFocus() != target)
                 SetFocus(target);
@@ -2386,13 +2580,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                            rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
                            caption, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 (void)n;
-                return TRUE;
-            }
-
-            // ---- 板载配置页：三套板载的可选项 ----
-            if (dis->CtlID >= IDC_BOARD0 && dis->CtlID < IDC_BOARD0 + (UINT)kBoardCount)
-            {
-                DrawBoardRow(dis);
                 return TRUE;
             }
 
@@ -2543,21 +2730,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     SetTimer(hwnd, kRenameBlurTimer, 60, nullptr);
                 return TRUE;
             }
-            if (IsBoardControl(id) && (code == BN_CLICKED || code == BN_DOUBLECLICKED))
-            {
-                const int target = (int)id - (int)IDC_BOARD0;
-                if (BoardUiSelected() != target)
-                {
-                    // 点击即先亮目标开关；真正的 HID 切换在后台线程完成。
-                    g_board_ui_pending = target;
-                    g_board_ui_pending_since = GetTickCount64();
-                    Plugin::Instance().RequestK5BoardSelect(target);
-                    for (int i = 0; i < kBoardCount; ++i)
-                        InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-                return TRUE;
-            }
             if ((id == IDC_TAB_APP || id == IDC_TAB_REF || id == IDC_TAB_BOARD) &&
                 code == BN_CLICKED)
             {
@@ -2631,10 +2803,10 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         const std::wstring dev_name = g_dlg_names[dev].empty()
                                                           ? std::wstring(kDefaultDeviceNames[dev])
                                                           : g_dlg_names[dev];
-                        const std::wstring msg =
+                        const std::wstring confirm =
                             std::wstring(L"确定要恢复“") + dev_name +
                             L"”的设备默认设置吗？";
-                        if (MessageBoxW(hwnd, msg.c_str(), L"本设备恢复默认",
+                        if (MessageBoxW(hwnd, confirm.c_str(), L"本设备恢复默认",
                                         MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK)
                         {
                             EndRename(hwnd, false);
@@ -2719,8 +2891,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 {
                     g_board_ui_key = key;
                     g_board_ui_key_valid = true;
-                    for (int i = 0; i < kBoardCount; ++i)
-                        InvalidateRect(GetDlgItem(hwnd, IDC_BOARD0 + i), nullptr, FALSE);
+                    InvalidateRect(GetDlgItem(hwnd, IDC_BOARDLIST), nullptr, FALSE);
                     InvalidateRect(hwnd, nullptr, FALSE);
                 }
             }
@@ -3018,14 +3189,20 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         addTip(e, kRefFields[i].tip);
     }
 
-    // 板载配置页（K5 Ultra）：三行开关
-    for (int i = 0; i < kBoardCount; ++i)
+    // 板载配置页（K5 Ultra）：和左侧设备列表同款的自绘列表（3 套板载 + 1 个开关行）
     {
-        mk(IDC_BOARD0 + i, L"", L.board_row_x, L.board_row_y[i],
-           L.board_row_w, L.board_row_h, BS_OWNERDRAW | WS_TABSTOP);
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.style = CS_DBLCLKS;
+        wc.lpfnWndProc = BoardListProc;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = kBoardListClass;
+        RegisterClassExW(&wc); // 已注册时返回 0，类本身仍然可用
+        CreateWindowExW(0, kBoardListClass, L"板载配置", WS_CHILD | WS_TABSTOP,
+                        L.board_list_x, L.board_list_y, L.board_list_w, L.board_list_h, hDlg,
+                        (HMENU)(UINT_PTR)IDC_BOARDLIST, hInst, nullptr);
     }
-    mk(IDC_K5_DBLCLICK_CYCLE, kK5DblClickLabel, L.board_toggle_x, L.board_toggle_y,
-       L.board_toggle_w, L.board_toggle_h, BS_OWNERDRAW | WS_TABSTOP);
 
     // 底部全局布局
     for (int i = 0; i < kLayoutFieldsCount; ++i)

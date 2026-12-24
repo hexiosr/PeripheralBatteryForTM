@@ -141,6 +141,7 @@ void Plugin::RefreshDisplay()
     next->display_count = count;
     next->placeholder = placeholder;
     next->k5_board_index = board.index;
+    next->k5_online = snaps[4].has_device && snaps[4].online;
     for (int i = 0; i < 3; ++i)
         next->k5_board_names[i] = board.names[i];
 
@@ -194,6 +195,12 @@ int Plugin::K5BoardIndex() const
 {
     DispReadLock guard(m_disp_lock);
     return m_disp_snapshot ? m_disp_snapshot->k5_board_index : -1;
+}
+
+bool Plugin::K5BoardOnline() const
+{
+    DispReadLock guard(m_disp_lock);
+    return m_disp_snapshot && m_disp_snapshot->k5_online;
 }
 
 void Plugin::RequestK5BoardCycle()
