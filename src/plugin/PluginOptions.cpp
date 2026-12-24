@@ -2392,7 +2392,8 @@ void DrawApplyToast(HDC dc)
 HBRUSH WhiteBrush();
 
 // ---- 全自绘板载列表（K5 Ultra 板载配置页）----
-// 与左侧设备列表同款：独立子窗口整块双缓冲绘制，悬停/当前生效行用同一组圆角底色和描边，
+// 与左侧设备列表同款：独立子窗口整块双缓冲绘制，悬停/键盘焦点行才显示圆角底色；
+// 当前生效项只用右侧 Switch 和「当前生效」副标题表示，不再给整行铺常驻选中态。
 // 34px 方形徽标 + g_font_list 名称 + 36×20 Switch，只把设备图标换成板载编号。
 // 前 kBoardCount 行是三套板载（互斥，只有 Switch 是切换热区），
 // 最后一行是「双击 K5 Ultra 电量段切换板载」开关（整行可点）。
@@ -2461,6 +2462,14 @@ void RunBoardSwitch(int target)
     Plugin::Instance().RequestK5BoardSelect(target);
 }
 
+// 三套板载编号的彩色玻璃徽标：1 蓝、2 紫、3 翠绿，和左侧设备图标区分开。
+const COLORREF kBoardBadgeSoft[kBoardCount] = {
+    RGB(219, 234, 254), RGB(237, 233, 254), RGB(209, 250, 229)
+};
+const COLORREF kBoardBadgeStrong[kBoardCount] = {
+    RGB(37, 99, 235), RGB(124, 58, 237), RGB(5, 150, 105)
+};
+
 void PaintBoardList(HWND hwnd, HDC dc)
 {
     RECT cr{};
@@ -2509,25 +2518,12 @@ void PaintBoardList(HWND hwnd, HDC dc)
         const bool is_toggle = (row == kBoardCount);
         const bool on = is_toggle ? g_board_dblclick_cycle : (cur == row);
         const bool hov = (row == g_board_hover_row) || (row == g_board_focus_row);
-        const bool active = !is_toggle && cur == row;
 
         if (GdiplusToken())
         {
             Gdiplus::Graphics g(dc);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            if (active)
-            {
-                FillRoundRect(g, (float)rc.left, (float)rc.top,
-                              (float)(rc.right - rc.left), (float)row_h,
-                              (float)S(11), g_dark_ui ? Gdiplus::Color(52, 255, 255, 255)
-                                                      : Gdiplus::Color(158, 255, 255, 255));
-                Gdiplus::Pen p(g_dark_ui ? Gdiplus::Color(96, 255, 255, 255)
-                                         : Gdiplus::Color(228, 255, 255, 255), 1.2f);
-                StrokeRoundRect(g, (float)rc.left + 0.6f, (float)rc.top + 0.6f,
-                                (float)(rc.right - rc.left) - 1.2f, (float)row_h - 1.2f,
-                                (float)S(11), p);
-            }
-            else if (hov)
+            if (hov)
             {
                 FillRoundRect(g, (float)rc.left, (float)rc.top,
                               (float)(rc.right - rc.left), (float)row_h,
@@ -2548,12 +2544,12 @@ void PaintBoardList(HWND hwnd, HDC dc)
         }
         else
         {
-            // 左侧 34px 方块沿用 K5 Ultra 在设备列表里的暖色，只把图标换成编号。
+            // 左侧 34px 编号徽标：三套板载各用一种彩色玻璃色，便于一眼区分。
             const int tile = S(34);
             const int tile_x = rc.left + S(9);
             const int tile_y = rc.top + (row_h - tile) / 2;
-            COLORREF soft = RGB(254, 243, 199);
-            const COLORREF strong = DeviceStyleFor(4, soft);
+            const COLORREF soft = kBoardBadgeSoft[row];
+            const COLORREF strong = kBoardBadgeStrong[row];
             if (GdiplusToken())
             {
                 Gdiplus::Graphics g(dc);
@@ -5813,10 +5809,15 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         return ctrl;
     };
     auto mkEdit = [&](UINT id, int x, int y, int w, int h) {
+        // 单行 EDIT 文字靠客户区顶部；胶囊内部高度只多出一点，字形会看起来偏下。
+        // 把编辑窗口上提 1 逻辑像素并把高度补回，让文字视觉中心与胶囊中心对齐。
+        const int text_y = y - S(1);
+        const int text_h = h + S(1);
         HWND ctrl = CreateWindowExW(0, L"EDIT", L"",
                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS |
                                         ES_AUTOHSCROLL,
-                                    x, y, w, h, hDlg, (HMENU)(UINT_PTR)id, hInst, nullptr);
+                                    x, text_y, w, text_h, hDlg, (HMENU)(UINT_PTR)id,
+                                    hInst, nullptr);
         if (ctrl)
         {
             SendMessageW(ctrl, WM_SETFONT, (WPARAM)g_font_base, TRUE);
