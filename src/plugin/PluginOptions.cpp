@@ -272,7 +272,6 @@ const wchar_t* const kColorRows[3] = { L"高电量", L"中电量", L"低电量" 
 const wchar_t* const kColorHeads[2] = { L"深色任务栏", L"浅色任务栏" };
 const wchar_t* const kShowSepLabel = L"显示设备分隔线";
 const wchar_t* const kDblClickLabel = L"双击打开显示设置";
-const wchar_t* const kK5DblClickLabel = L"双击 K5 Ultra 电量段切换板载";
 const wchar_t* const kShowPctLabel = L"显示百分号";
 const wchar_t* const kNoReadLabel = L"无数据时显示";
 const wchar_t* const kRefCalloutTitle = L"什么时候会查询电量";
@@ -302,6 +301,15 @@ COLORREF DeviceStyleFor(int dev, COLORREF& soft)
 }
 
 std::wstring g_dlg_names[kDeviceCount];
+
+// 板载页第 4 行开关文案：设备名取对话框里的当前名称（与「重命名」联动），不写死型号。
+std::wstring BoardDblClickLabel()
+{
+    std::wstring name = g_dlg_names[4];
+    if (name.empty())
+        name = kDefaultDeviceNames[4];
+    return L"双击 " + name + L" 电量段切换板载";
+}
 int g_rename_dev = -1;
 HWND g_name_edit = nullptr;
 
@@ -423,6 +431,91 @@ void DrawSubCard(Gdiplus::Graphics& g, int x, int y, int w, int h, int radius)
     StrokeRoundRect(g, (float)x + 0.5f, (float)y + 0.5f, (float)w - 1.0f, (float)h - 1.0f, (float)radius, pen);
 }
 
+// 对话框底层与子控件铺底（定义在后面，供 DrawTabButton 等提前调用）
+void PaintDialogChrome(HDC dc, int w, int h, int ox, int oy);
+void PaintControlBackdrop(HDC hdc, const RECT& rc, HWND ctl);
+
+// ---- 分段页签：一整条圆角浅灰轨道 + 白色圆角滑块（选中）+ 柔和阴影 ----
+// 每个页签按钮只画自己矩形内的部分（hDC 已按按钮裁剪），轨道宽度按当前
+// 设备实际显示的页签数收缩，避免隐藏「板载配置」后右侧露出半截轨道。
+// 注意：对话框是 WS_CLIPCHILDREN + 自绘按钮，系统默认按钮底色是灰色且父窗口
+// 不会替子按钮擦背景，所以每个自绘控件都必须先把整个矩形清成所在位置的底色。
+void DrawTabButton(HDC hdc, HWND ctl, const RECT& rc, int tab, bool on, bool hover, bool focus,
+                   const wchar_t* caption)
+{
+    // 页签位于右侧白色卡片上；统一由 PaintControlBackdrop 按实际位置还原底图，
+    // 不再手写 FillRect，圆角外不会露出按钮灰底或上一次的残留文字。
+    PaintControlBackdrop(hdc, rc, ctl);
+    const DlgLayout& L = g_lay;
+    const int n = (g_cur_dev == 4) ? 3 : 2;
+
+    // rc / hdc 都是按钮自身坐标：先换算按钮在对话框里的左上角，再把整条轨道的
+    // 对话框坐标平移进来。每个按钮的 DC 会按自身矩形裁剪，三段自然拼成一条轨道。
+    int bx = 0, by = 0;
+    if (ctl)
+    {
+        RECT wr{};
+        GetWindowRect(ctl, &wr);
+        POINT pt{ wr.left, wr.top };
+        MapWindowPoints(HWND_DESKTOP, GetParent(ctl), &pt, 1);
+        bx = pt.x;
+        by = pt.y;
+    }
+    const int track_x = L.tab_x - bx;
+    const int track_y = L.tab_y - by;
+    const int track_w = L.tab_btn_w * n;
+    const int track_h = L.tab_h;
+
+    if (GdiplusToken())
+    {
+        Gdiplus::Graphics g(hdc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+        // 轨道
+        FillRoundRect(g, (float)track_x, (float)track_y, (float)track_w, (float)track_h,
+                      (float)S(11), Gp(RGB(241, 244, 249)));
+        Gdiplus::Pen edge(Gdiplus::Color(255, 226, 232, 240), 1.0f);
+        StrokeRoundRect(g, (float)track_x + 0.5f, (float)track_y + 0.5f,
+                        (float)track_w - 1.0f, (float)track_h - 1.0f, (float)S(11), edge);
+
+        const int pad = L.tab_inset;
+        const int px_i = rc.left + pad;
+        const int py_i = rc.top + pad;
+        const int pw_i = (rc.right - rc.left) - pad * 2;
+        const int ph_i = (rc.bottom - rc.top) - pad * 2;
+        if (on)
+        {
+            // 选中滑块：白底 + 下投影 + 淡描边
+            const float px = (float)px_i;
+            const float py = (float)py_i;
+            const float pw = (float)pw_i;
+            const float ph = (float)ph_i;
+            FillRoundRect(g, px, py + 1.5f, pw, ph, (float)S(8),
+                          Gdiplus::Color(22, 15, 23, 42));
+            FillRoundRect(g, px, py, pw, ph, (float)S(8), Gp(RGB(255, 255, 255)));
+            Gdiplus::Pen pillEdge(Gdiplus::Color(255, 226, 232, 240), 1.0f);
+            StrokeRoundRect(g, px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, (float)S(8), pillEdge);
+            if (focus)
+            {
+                Gdiplus::Pen fp(Gdiplus::Color(70, 59, 130, 246), 1.0f);
+                StrokeRoundRect(g, px + 1.5f, py + 1.5f, pw - 3.0f, ph - 3.0f, (float)S(7), fp);
+            }
+        }
+        else if (hover)
+        {
+            // 悬停：在轨道上浮一层很淡的白
+            FillRoundRect(g, (float)px_i, (float)py_i, (float)pw_i, (float)ph_i,
+                          (float)S(8), Gdiplus::Color(150, 255, 255, 255));
+        }
+    }
+
+    // 页签字重和颜色保持统一，选中态只靠白色滑块区分，不再加粗或加深文字。
+    DrawTextIn(hdc, g_font_base, kInk2,
+               rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+               caption, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
 void DrawSwitch(HDC dc, int x, int y, int w, int h, bool on)
 {
     if (!GdiplusToken())
@@ -454,19 +547,6 @@ void DrawSwitch(HDC dc, int x, int y, int w, int h, bool on)
     g.DrawEllipse(&knob_edge, kx + 0.5f, ky + 0.5f, d - 1.0f, d - 1.0f);
 }
 
-// 底部按钮在窗口底色上，不是白色卡片里。WS_CLIPCHILDREN 下必须自己把
-// 按钮圆角外侧的底图补回来，否则会留下上一次按钮状态的方形残色。
-void PaintFooterBackdrop(HDC dc, int w, int h, int offset_x, int offset_y)
-{
-    if (!GdiplusToken())
-        return;
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    g.TranslateTransform((Gdiplus::REAL)offset_x, (Gdiplus::REAL)offset_y);
-    Gdiplus::SolidBrush bg(Gp(kDialogBg));
-    g.FillRectangle(&bg, 0, 0, w, h);
-}
 
 void DrawFieldBox(HDC dc, int x, int y, int w, int h, bool focused)
 {
@@ -726,16 +806,17 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.name_edit_w = L.name_field_w;
     L.name_edit_h = thName;
 
-    // 分段页签
+    // 分段页签：三个按钮首尾相接铺满整条轨道（各自只画自己那块，裁剪后无缝拼接），
+    // 选中滑块在按钮内部再内缩一圈。这样轨道两端的圆角和左右留白都在按钮矩形内。
     L.tab_x = L.content_x;
     L.tab_y = L.name_y + L.name_h + S(compact ? 10 : 12);
-    L.tab_w = S(compact ? 226 : 250);
+    L.tab_w = L.content_w;
     L.tab_h = S(compact ? 32 : 34);
     L.tab_inset = S(3);
-    L.tab_btn_y = L.tab_y + L.tab_inset;
-    L.tab_btn_h = L.tab_h - L.tab_inset * 2;
-    L.tab_btn_w = (L.tab_w - L.tab_inset * 2) / 3;
-    L.tab_btn_x[0] = L.tab_x + L.tab_inset;
+    L.tab_btn_y = L.tab_y;
+    L.tab_btn_h = L.tab_h;
+    L.tab_btn_w = L.tab_w / 3;
+    L.tab_btn_x[0] = L.tab_x;
     L.tab_btn_x[1] = L.tab_btn_x[0] + L.tab_btn_w;
     L.tab_btn_x[2] = L.tab_btn_x[1] + L.tab_btn_w;
     L.body_y = L.tab_y + L.tab_h + S(compact ? 12 : 16);
@@ -978,6 +1059,84 @@ int RefCardHeightForRows(int rows)
 
 // ---- 背景、卡片、文字绘制 ----
 
+// 对话框底层：浅灰蓝底 + 三张主卡片 + 当前页签的子卡片。
+// (ox, oy) 是该层在目标 DC 里的坐标偏移：PaintAll 传 0；自绘控件铺底时传负的控件左上角，
+// 并把 w/h 设为控件宽高，就等于"把父窗口在该位置的底图原样画进这块小位图"。
+// 这是所有清底的唯一来源，以后新增任何圆角自绘控件都不用（也不能）自己另写底色。
+void PaintDialogChrome(HDC dc, int w, int h, int ox, int oy)
+{
+    if (!GdiplusToken())
+        return;
+    const DlgLayout& L = g_lay;
+    const int ref_rows_cur = RefRowsForDev(g_cur_dev);
+    const int ref_card_h_cur = RefCardHeightForRows(ref_rows_cur);
+    const int ref_callout_y_cur = L.ref_card_y + ref_card_h_cur + S(14);
+
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+    // 底色铺满整块目标位图（位图坐标 0,0 起）；卡片才需要加 (ox,oy) 把对话框坐标换算进来。
+    Gdiplus::SolidBrush bg(Gp(kDialogBg));
+    g.FillRectangle(&bg, 0, 0, w, h);
+
+    DrawCard(g, ox + L.left_x, oy + L.left_y, L.left_w, L.left_h, S(16), true);
+    DrawCard(g, ox + L.right_x, oy + L.right_y, L.right_w, L.right_h, S(16), true);
+    DrawCard(g, ox + L.bottom_x, oy + L.bottom_y, L.bottom_w, L.bottom_h, S(14), true);
+
+    if (g_cur_tab == 0)
+    {
+        DrawSubCard(g, ox + L.content_x, oy + L.sec1_card_y, L.content_w, L.sec1_card_h, S(12));
+        DrawSubCard(g, ox + L.content_x, oy + L.sec2_card_y, L.content_w, L.sec2_card_h, S(12));
+    }
+    else if (g_cur_tab == 1)
+    {
+        DrawSubCard(g, ox + L.content_x, oy + L.ref_card_y, L.content_w, ref_card_h_cur, S(12));
+        FillRoundRect(g, (float)(ox + L.content_x), (float)(oy + ref_callout_y_cur),
+                      (float)L.content_w, (float)L.ref_callout_h, (float)S(12), Gp(RGB(241, 247, 255)));
+        Gdiplus::Pen infoPen(Gp(RGB(216, 230, 250)), 1.0f);
+        StrokeRoundRect(g, (float)(ox + L.content_x) + 0.5f, (float)(oy + ref_callout_y_cur) + 0.5f,
+                        (float)L.content_w - 1.0f, (float)L.ref_callout_h - 1.0f,
+                        (float)S(12), infoPen);
+    }
+}
+
+// 自绘控件通用铺底：把控件矩形位置下方的真实底图（底色/卡片/子卡片）重画一遍。
+// WS_CLIPCHILDREN 下父窗口不会替子按钮擦背景，BS_OWNERDRAW 默认又是按钮灰，
+// 统一走这里后，无论控件落在卡片上还是窗口底部，四角都不会再露灰底或残留旧像素。
+void PaintControlBackdrop(HDC hdc, const RECT& rc, HWND ctl)
+{
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0)
+        return;
+    if (g_lay.w <= 0)
+    {
+        FillRect(hdc, &rc, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        return;
+    }
+    // rcItem 是控件自身客户坐标（从 0 开始），必须另外取控件在父对话框客户区里的
+    // 位置，才能知道它下面压着的是哪一块底图（白卡片 / 子卡片 / 窗口底色）。
+    int left = 0, top = 0;
+    if (ctl)
+    {
+        RECT wr{};
+        GetWindowRect(ctl, &wr);
+        POINT pt{ wr.left, wr.top };
+        MapWindowPoints(HWND_DESKTOP, GetParent(ctl), &pt, 1);
+        left = pt.x;
+        top = pt.y;
+    }
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    PaintDialogChrome(mem, w, h, -left, -top);
+    BitBlt(hdc, rc.left, rc.top, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
 // 点击“应用”后的短暂成功提示：底部左侧现在是“全部恢复默认”按钮，提示放在
 // 它和右侧“应用”按钮之间的空白里，避免被子窗口盖住；按钮本身也切到“已应用”。
 void DrawApplyToast(HDC dc)
@@ -1162,8 +1321,9 @@ void PaintBoardList(HWND hwnd, HDC dc)
         {
             const int text_x = rc.left + S(9);
             const int text_w = sr.left - S(10) - text_x;
+            const std::wstring toggle_label = BoardDblClickLabel();
             DrawTextIn(dc, g_font_base, hov ? kAccentDark : kInk2, text_x, rc.top, text_w, row_h,
-                       kK5DblClickLabel, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                       toggle_label.c_str(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
         else
         {
@@ -1331,41 +1491,11 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
     if (!self || !g_font_base || g_cur_dev < 0 || g_cur_dev >= kDeviceCount)
         return;
     const DlgLayout& L = g_lay;
+    // 底色、三张卡片、子卡片与自绘控件铺底共用同一份实现
+    PaintDialogChrome(dc, w, h, 0, 0);
     const int ref_rows_cur = RefRowsForDev(g_cur_dev);
     const int ref_card_h_cur = RefCardHeightForRows(ref_rows_cur);
     const int ref_callout_y_cur = L.ref_card_y + ref_card_h_cur + S(14);
-
-    if (GdiplusToken())
-    {
-        Gdiplus::Graphics g(dc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-
-        // 纯色浅灰蓝底：原来的 35° 渐变 + 两团半透明圆斑会让背景显花。
-        Gdiplus::SolidBrush bg(Gp(kDialogBg));
-        g.FillRectangle(&bg, 0, 0, w, h);
-
-        DrawCard(g, L.left_x, L.left_y, L.left_w, L.left_h, S(16), true);
-        DrawCard(g, L.right_x, L.right_y, L.right_w, L.right_h, S(16), true);
-        DrawCard(g, L.bottom_x, L.bottom_y, L.bottom_w, L.bottom_h, S(14), true);
-
-        if (g_cur_tab == 0)
-        {
-            DrawSubCard(g, L.content_x, L.sec1_card_y, L.content_w, L.sec1_card_h, S(12));
-            DrawSubCard(g, L.content_x, L.sec2_card_y, L.content_w, L.sec2_card_h, S(12));
-        }
-        else if (g_cur_tab == 1)
-        {
-            DrawSubCard(g, L.content_x, L.ref_card_y, L.content_w, ref_card_h_cur, S(12));
-            FillRoundRect(g, (float)L.content_x, (float)ref_callout_y_cur, (float)L.content_w,
-                          (float)L.ref_callout_h, (float)S(12), Gp(RGB(241, 247, 255)));
-            Gdiplus::Pen infoPen(Gp(RGB(216, 230, 250)), 1.0f);
-            StrokeRoundRect(g, (float)L.content_x + 0.5f, (float)ref_callout_y_cur + 0.5f,
-                            (float)L.content_w - 1.0f, (float)L.ref_callout_h - 1.0f,
-                            (float)S(12), infoPen);
-        }
-
-    }
 
     // 左侧标题与提示
     DrawTextIn(dc, g_font_section, kInk, L.list_x, L.left_title_y, L.list_w, S(24),
@@ -1966,6 +2096,8 @@ void EndRename(HWND hDlg, bool keep)
     {
         SetFocus(hList);
     }
+    if (HWND bl = GetDlgItem(hDlg, IDC_BOARDLIST))
+        InvalidateRect(bl, nullptr, FALSE); // 名称联动：板载页的开关文案跟着改
     InvalidateRect(hDlg, nullptr, TRUE);
 }
 
@@ -2022,6 +2154,9 @@ LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
     {
+    case WM_ERASEBKGND:
+        // 自绘按钮在 WM_PAINT 里整块重画，先让系统擦成白底会闪一下。
+        return 1;
     case WM_SETFOCUS:
     case WM_KILLFOCUS:
         // 自绘按钮的焦点框不是由系统画的；焦点移走后必须自己重绘，
@@ -2498,6 +2633,12 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return (LRESULT)FieldBgBrush();
         }
 
+    // 自绘按钮（BS_OWNERDRAW）在没铺满整个矩形时，圆角外露出的就是系统默认的
+// 按钮灰底（父窗口 WS_CLIPCHILDREN 不会替它擦）。把按钮底色统一改成白色，
+// 以后再新增圆角自绘控件也不会在四个角冒灰色底。
+    case WM_CTLCOLORBTN:
+        return (LRESULT)WhiteBrush();
+
     case WM_CTLCOLORLISTBOX:
         {
             HDC hdc = (HDC)wp;
@@ -2520,7 +2661,22 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_DRAWITEM:
         {
-            LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lp;
+            LPDRAWITEMSTRUCT outer = (LPDRAWITEMSTRUCT)lp;
+            const int cw = outer->rcItem.right - outer->rcItem.left;
+            const int ch = outer->rcItem.bottom - outer->rcItem.top;
+            if (cw <= 0 || ch <= 0)
+                return FALSE;
+            // 整个控件先完整画到离屏位图，最后一次 BitBlt 贴到屏幕：
+            // 铺底和前景不会分两帧出现，鼠标移上去切换悬停态不再闪。
+            HDC out = outer->hDC;
+            HDC mem = CreateCompatibleDC(out);
+            HBITMAP bmp = CreateCompatibleBitmap(out, cw, ch);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            DRAWITEMSTRUCT local = *outer;
+            local.hDC = mem;
+            local.rcItem = RECT{ 0, 0, cw, ch };
+
+            auto paint = [&](LPDRAWITEMSTRUCT dis) -> BOOL {
 
             // ---- 配色块 ----
             if (dis->CtlID >= IDC_COLOR0 && dis->CtlID < IDC_COLOR0 + (UINT)kChipCount)
@@ -2530,6 +2686,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 const bool hover = (g_hover_btn == dis->hwndItem);
                 HDC hdc = dis->hDC;
                 RECT rc = dis->rcItem;
+                PaintControlBackdrop(hdc, rc, dis->hwndItem);
                 if (GdiplusToken())
                 {
                     Gdiplus::Graphics g(hdc);
@@ -2552,7 +2709,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
 
-            // ---- 页签：纯文字 + 选中下划线，不再加轨道底色 ----
+            // ---- 页签：分段控件样式（圆角轨道 + 白色滑块 + 淡阴影） ----
             if (dis->CtlID == IDC_TAB_APP || dis->CtlID == IDC_TAB_REF ||
                 dis->CtlID == IDC_TAB_BOARD)
             {
@@ -2560,26 +2717,10 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 : (dis->CtlID == IDC_TAB_REF) ? 1 : 2;
                 const bool on = (g_cur_tab == tab);
                 const bool hover = (g_hover_btn == dis->hwndItem) && !on;
-                HDC hdc = dis->hDC;
-                RECT rc = dis->rcItem;
-                FillRect(hdc, &rc, WhiteBrush());
-                wchar_t caption[32];
-                const int n = GetWindowTextW(dis->hwndItem, caption, 32);
-                const HFONT tabFont = on ? g_font_section : g_font_base;
-                const int textW = MeasureText(hdc, tabFont, caption);
-                if (on && GdiplusToken())
-                {
-                    Gdiplus::Graphics g(hdc);
-                    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                    FillRoundRect(g, (float)rc.left + ((rc.right - rc.left) - textW) * 0.5f,
-                                  (float)rc.bottom - S(5), (float)textW, (float)S(2),
-                                  (float)S(1), Gp(kAccent));
-                }
-                DrawTextIn(hdc, on ? g_font_section : g_font_base,
-                           on ? kAccentDark : (hover ? kInk2 : kMuted),
-                           rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
-                           caption, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                (void)n;
+                const bool focus = (GetFocus() == dis->hwndItem);
+                wchar_t caption[32]{};
+                GetWindowTextW(dis->hwndItem, caption, 32);
+                DrawTabButton(dis->hDC, dis->hwndItem, dis->rcItem, tab, on, hover, focus, caption);
                 return TRUE;
             }
 
@@ -2588,7 +2729,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 HDC hdc = dis->hDC;
                 RECT rc = dis->rcItem;
-                FillRect(hdc, &rc, WhiteBrush());
+                PaintControlBackdrop(hdc, rc, dis->hwndItem);
                 const bool on = ToggleState(dis->hwndItem);
                 const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
                 const bool hover = (g_hover_btn == dis->hwndItem) && !disabled;
@@ -2615,24 +2756,9 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 const bool primary = (id == IDC_OK || id == IDC_RENAME_OK);
                 const bool accentSoft = (id == IDC_APPLY);
 
-                // 清掉整个按钮矩形：圆角外漏出的底图必须和父窗口完全一致。
-                // 底部按钮在渐变上，其余操作都在白色卡片里。
-                const bool footer_button =
-                    (id == IDC_OK || id == IDC_APPLY || id == IDC_CANCEL || id == IDC_RESET);
-                if (footer_button)
-                {
-                    RECT wr{};
-                    GetWindowRect(dis->hwndItem, &wr);
-                    POINT pt{ wr.left, wr.top };
-                    MapWindowPoints(HWND_DESKTOP, hwnd, &pt, 1);
-                    RECT parent_rc{};
-                    GetClientRect(hwnd, &parent_rc);
-                    PaintFooterBackdrop(hdc, parent_rc.right, parent_rc.bottom, -pt.x, -pt.y);
-                }
-                else
-                {
-                    FillRect(hdc, &rc, WhiteBrush());
-                }
+                // 清掉整个按钮矩形：按按钮实际位置还原底图（卡片白或底部底色），
+                // 圆角外不会露灰底，也不再需要区分按钮在不在 footer。
+                PaintControlBackdrop(hdc, rc, dis->hwndItem);
 
                 COLORREF fill, border, txt;
                 if (disabled)
@@ -2697,6 +2823,14 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
             return FALSE;
+            };
+            BOOL ok = paint(&local);
+            if (ok)
+                BitBlt(out, outer->rcItem.left, outer->rcItem.top, cw, ch, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            return ok;
         }
 
     case WM_COMMAND:
