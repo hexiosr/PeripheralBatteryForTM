@@ -724,7 +724,7 @@ void PaintControlBackdrop(HDC hdc, const RECT& rc, HWND ctl);
 //  - 静止时：中性半透明胶囊轨道 + 瓷白/深灰中性玻璃滑块；
 //  - 按下 / 拖动 / 切换时：滑块化作透明透镜并膨胀（宽 +12%、高 +35%），
 //    跟随指针在页签间弹性滑行，松手吸附到最近页签；
-//  - 透镜内含色散边缘、镜面高光、指针光斑、内折射环，文字进入透镜内会变为高对比色。
+//  - 透镜内含柔和折射、指针光斑和投影，文字进入透镜内会变为高对比色。
 constexpr UINT IDC_TABSTRIP = 710;
 int TabPadX() { return S(16); }
 int TabPadY() { return S(10); }
@@ -839,7 +839,7 @@ bool CaptureHdc24(HDC src, int x, int y, int w, int h, HdcSnapshot24& out)
 
 // 活动透镜：对齐 liquid-glass-uni tabLens 的光学逻辑——透镜本体是清澈的，
 // 真正把下方已绘制的内容（背景、轨道、文字）放大折射进透镜里，再叠很轻的
-// 玻璃薄雾、边缘色散、指针光斑和柔和投影，而不是盖一层浓白渐变。
+// 玻璃薄雾、指针光斑和柔和投影，而不是盖一层浓白渐变。
 void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
                       float x, float y, float w, float h, float r,
                       float swell, float pointer_local_x, bool dk)
@@ -891,15 +891,7 @@ void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
         g.FillPath(&mist, &lp);
     }
 
-    // 3) 左右边缘窄色散带：被胶囊路径裁剪后只在两侧露出一点青 / 紫折光
-    {
-        Gdiplus::SolidBrush cyan(Gdiplus::Color(dk ? 56 : 42, 120, 220, 255));
-        g.FillRectangle(&cyan, x, y, 2.2f, h);
-        Gdiplus::SolidBrush violet(Gdiplus::Color(dk ? 52 : 38, 205, 140, 255));
-        g.FillRectangle(&violet, x + w - 2.2f, y, 2.2f, h);
-    }
-
-    // 4) 指针光斑：拖动时随指针柔和点亮透镜
+    // 3) 指针光斑：拖动时随指针柔和点亮透镜
     {
         const float radius = (std::max)(h * 0.72f, w * 0.14f);
         float px = pointer_local_x < 0.0f ? cx : pointer_local_x;
@@ -919,7 +911,7 @@ void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
     }
     g.ResetClip();
 
-    // 5) 外缘只保留柔和的接触影，不再叠亮白描边：小尺寸下白色亮边在两侧会
+    // 4) 外缘只保留柔和的接触影，不再叠亮白描边：小尺寸下白色亮边在两侧会
     //    形成明显的锯齿状轮廓；透镜的轮廓由阴影和内部折射自然带出。
     g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
     g.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
