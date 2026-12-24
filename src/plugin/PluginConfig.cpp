@@ -209,6 +209,7 @@ void PluginConfig::Load()
     m_layout.dblclick_open = ReadIntValue(p, L"dblclick_open", m_layout.dblclick_open ? 1 : 0, 0, 1) != 0;
     m_layout.k5_dblclick_cycle =
         ReadIntValue(p, L"k5_dblclick_cycle", m_layout.k5_dblclick_cycle ? 1 : 0, 0, 1) != 0;
+    m_layout.dark_ui = ReadIntValue(p, L"dark_ui", m_layout.dark_ui ? 1 : 0, 0, 1) != 0;
 
     // 每台设备的外观：自己的段优先，缺项回落到 1.0.0 的 [Advanced] 全局值
     for (int dev = 0; dev < kDeviceCount; ++dev)
@@ -283,6 +284,7 @@ void PluginConfig::Save()
     WriteInt(p, kSection, L"show_sep", layout.show_sep ? 1 : 0);
     WriteInt(p, kSection, L"dblclick_open", layout.dblclick_open ? 1 : 0);
     WriteInt(p, kSection, L"k5_dblclick_cycle", layout.k5_dblclick_cycle ? 1 : 0);
+    WriteInt(p, kSection, L"dark_ui", layout.dark_ui ? 1 : 0);
 
     // 每台设备的外观写自己的段
     for (int dev = 0; dev < kDeviceCount; ++dev)

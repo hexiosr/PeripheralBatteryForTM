@@ -52,6 +52,7 @@ struct LayoutConfig
     bool show_sep = true;    // 是否画设备之间的分隔线
     bool dblclick_open = true; // 双击任务栏电量区域是否打开显示设置
     bool k5_dblclick_cycle = true; // 双击 K5 Ultra 电量段是否循环切换板载配置
+    bool dark_ui = false;          // 设置界面使用深色液态玻璃主题
 };
 
 // 单台设备的外观：每台设备各有一套，互不影响
