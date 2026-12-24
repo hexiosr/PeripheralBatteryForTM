@@ -39,6 +39,7 @@ constexpr int kBoardCount = 3;
 constexpr UINT_PTR kBoardPollTimer = 3;
 constexpr UINT_PTR kTabAnimTimer = 4;
 constexpr UINT_PTR kSwitchAnimTimer = 5;
+constexpr UINT_PTR kThemeAnimTimer = 6;
 
 constexpr int kRefFieldsCount = 19;
 constexpr UINT IDC_REF0 = 800;      // 800..818：刷新策略
@@ -64,6 +65,27 @@ int g_theme_mode = 0;               // 0 跟随系统 / 1 浅色 / 2 深色
 HWND g_theme_seg = nullptr;
 int g_theme_hover = -1;
 bool g_theme_pressed = false;
+// 主题三档分段导航沿用页签的液态玻璃透镜：按压 / 拖动 / 切换时鼓起折射。
+bool g_theme_lens_active = false;
+bool g_theme_dragging = false;
+bool g_theme_moved = false;
+bool g_theme_keyboard_focus = false;
+int g_theme_down_x = 0;
+int g_theme_down_y = 0;
+int g_theme_down_slot = -1;
+float g_theme_pill_pos = 0.0f;
+float g_theme_lens_swell = 0.0f;
+float g_theme_pointer_x = 0.0f;
+bool g_theme_anim_active = false;
+bool g_theme_anim_settle = true;
+bool g_theme_anim_overshoot = false;
+float g_theme_anim_from_pos = 0.0f;
+float g_theme_anim_to_pos = 0.0f;
+float g_theme_anim_from_swell = 0.0f;
+float g_theme_anim_to_swell = 0.0f;
+float g_theme_anim_peak = 0.0f;
+ULONGLONG g_theme_anim_start = 0;
+int g_theme_anim_ms = 260;
 
 bool SystemPrefersDarkTheme()
 {
@@ -878,7 +900,7 @@ void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
     // 4) 指针光斑：拖动时随指针柔和点亮透镜
     {
         const float radius = (std::max)(h * 0.72f, w * 0.14f);
-        float px = g_tab_dragging ? pointer_local_x : cx;
+        float px = pointer_local_x < 0.0f ? cx : pointer_local_x;
         if (px < x + w * 0.20f)
             px = x + w * 0.20f;
         if (px > x + w * 0.80f)
@@ -1002,7 +1024,7 @@ void PaintTabStrip(HDC hdc, HWND ctl)
             HdcSnapshot24 snap;
             if (CaptureHdc24(hdc, 0, 0, cr.right - cr.left, cr.bottom - cr.top, snap))
                 DrawTabGlassLens(g, snap, lensX, lensY, lensW, lensH, lensH * 0.5f, swell,
-                                 g_tab_pointer_x, dk);
+                                 g_tab_dragging ? g_tab_pointer_x : -1.0f, dk);
         }
 
         // 键盘聚焦时的焦点环（鼠标点击不显示）
@@ -1040,16 +1062,27 @@ void PaintThemeSeg(HDC hdc, HWND ctl)
     const int sel = (std::min)((std::max)(g_theme_mode, 0), 2);
     const int inset = S(3);
     const float slot_w = (float)W / 3.0f;
-    const float pill_x = (float)sel * slot_w + (float)inset;
-    const float pill_y = (float)inset;
-    const float pill_w = slot_w - (float)inset * 2.0f;
-    const float pill_h = (float)H - (float)inset * 2.0f;
+    const float base_w = slot_w - (float)inset * 2.0f;
+    const float base_h = (float)H - (float)inset * 2.0f;
+    const float pos = g_theme_pill_pos;
+    const float cx = slot_w * (pos + 0.5f);
+    const float cy = (float)H * 0.5f;
+    const float swell = (std::max)(0.0f, (std::min)(1.10f, g_theme_lens_swell));
+    float lens_w = base_w, lens_h = base_h;
+    if (g_theme_lens_active)
+    {
+        lens_w = base_w * (1.0f + 0.12f * swell);
+        lens_h = base_h * (1.0f + 0.35f * swell);
+    }
+    const float lens_x = cx - lens_w * 0.5f;
+    const float lens_y = cy - lens_h * 0.5f;
 
     if (GdiplusToken())
     {
         Gdiplus::Graphics g(hdc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
         const float r = (float)H * 0.5f;
         Gdiplus::GraphicsPath tp;
@@ -1064,29 +1097,57 @@ void PaintThemeSeg(HDC hdc, HWND ctl)
                      (std::max)(0.0f, r - 0.6f));
         g.DrawPath(&edge, &ep);
 
-        if (pill_w > 0.0f && pill_h > 0.0f)
-            DrawTabFlatPill(g, pill_x, pill_y, pill_w, pill_h, pill_h * 0.5f, dk);
+        // 静止时是和页签相同的瓷白 / 深灰胶囊；按压、拖动、切换时换成玻璃透镜。
+        if (!g_theme_lens_active && base_w > 0.0f && base_h > 0.0f)
+            DrawTabFlatPill(g, lens_x, lens_y, lens_w, lens_h, base_h * 0.5f, dk);
 
-        if (GetFocus() == ctl && pill_w > 0.0f && pill_h > 0.0f)
+        const COLORREF ink = dk ? RGB(255, 255, 255) : RGB(23, 23, 23);
+        const COLORREF muted = dk ? RGB(160, 160, 166) : RGB(115, 115, 115);
+        for (int i = 0; i < 3; ++i)
         {
+            const float slot_cx = slot_w * ((float)i + 0.5f);
+            const int text_w = MeasureText(hdc, g_font_base, kThemeSegLabels[i]);
+            bool lit = false;
+            if (g_theme_lens_active)
+            {
+                const float l0 = slot_cx - (float)text_w * 0.5f;
+                const float l1 = slot_cx + (float)text_w * 0.5f;
+                const float overlap = (std::min)(lens_x + lens_w, l1) -
+                                      (std::max)(lens_x, l0);
+                lit = overlap > (float)text_w * 0.45f;
+            }
+            else
+            {
+                lit = (i == sel) || (!g_theme_pressed && i == g_theme_hover);
+            }
+            DrawTextIn(hdc, g_font_base, lit ? ink : muted,
+                       (int)(slot_w * (float)i), 0, (int)slot_w, H,
+                       kThemeSegLabels[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        if (g_theme_lens_active)
+        {
+            g.Flush(Gdiplus::FlushIntentionSync);
+            HdcSnapshot24 snap;
+            if (CaptureHdc24(hdc, 0, 0, W, H, snap))
+                DrawTabGlassLens(g, snap, lens_x, lens_y, lens_w, lens_h,
+                                 lens_h * 0.5f, swell,
+                                 g_theme_dragging ? g_theme_pointer_x : -1.0f, dk);
+        }
+
+        if (g_theme_keyboard_focus && GetFocus() == ctl &&
+            base_w > 0.0f && base_h > 0.0f)
+        {
+            const float fx = slot_w * (float)sel + (float)inset;
+            const float fy = (float)inset;
             Gdiplus::Pen fp(Gdiplus::Color(dk ? 210 : 180, 50, 145, 255),
                             (Gdiplus::REAL)(std::max)(1.5f, (float)S(2)));
             Gdiplus::GraphicsPath fr;
-            AddRoundRect(fr, Gdiplus::RectF(pill_x - 1.5f, pill_y - 1.5f,
-                                            pill_w + 3.0f, pill_h + 3.0f),
-                         pill_h * 0.5f + 1.5f);
+            AddRoundRect(fr, Gdiplus::RectF(fx - 1.5f, fy - 1.5f,
+                                            base_w + 3.0f, base_h + 3.0f),
+                         base_h * 0.5f + 1.5f);
             g.DrawPath(&fp, &fr);
         }
-    }
-
-    const COLORREF ink = dk ? RGB(255, 255, 255) : RGB(23, 23, 23);
-    const COLORREF muted = dk ? RGB(160, 160, 166) : RGB(115, 115, 115);
-    for (int i = 0; i < 3; ++i)
-    {
-        const bool lit = (i == sel) || (!g_theme_pressed && i == g_theme_hover);
-        DrawTextIn(hdc, g_font_base, lit ? ink : muted,
-                   (int)(slot_w * (float)i), 0, (int)slot_w, H,
-                   kThemeSegLabels[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 }
 
@@ -1104,6 +1165,87 @@ int ThemeSegSlotAt(HWND hwnd, int x, int y)
     if (slot > 2)
         slot = 2;
     return slot;
+}
+
+int ThemeSegSlotFromX(HWND hwnd, int x)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    if (cr.right <= 0)
+        return 0;
+    int slot = (int)std::floor((float)x * 3.0f / (float)cr.right);
+    if (slot < 0)
+        slot = 0;
+    if (slot > 2)
+        slot = 2;
+    return slot;
+}
+
+float ThemeSegDragPos(HWND hwnd, int x)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    if (cr.right <= 0)
+        return 0.0f;
+    const float slot_w = (float)cr.right / 3.0f;
+    float pos = (float)x / slot_w - 0.5f;
+    if (pos < 0.0f)
+        pos = 0.0f;
+    if (pos > 2.0f)
+        pos = 2.0f;
+    return pos;
+}
+
+void StartThemeAnimation(HWND seg, float toPos, float toSwell, float swellPeak,
+                         int ms, bool settle, bool overshoot)
+{
+    if (!seg)
+        return;
+    g_theme_anim_active = true;
+    g_theme_anim_from_pos = g_theme_pill_pos;
+    g_theme_anim_to_pos = toPos;
+    g_theme_anim_from_swell = g_theme_lens_swell;
+    g_theme_anim_to_swell = toSwell;
+    g_theme_anim_peak = swellPeak;
+    g_theme_anim_settle = settle;
+    g_theme_anim_overshoot = overshoot;
+    g_theme_anim_ms = ms;
+    g_theme_anim_start = GetTickCount64();
+    g_theme_lens_active = true;
+    SetTimer(GetParent(seg), kThemeAnimTimer, 12, nullptr);
+    InvalidateRect(seg, nullptr, FALSE);
+}
+
+void ThemeSegSlideTo(HWND seg, int target)
+{
+    if (!seg)
+        return;
+    target = (std::min)((std::max)(target, 0), 2);
+    const bool changed = (target != g_theme_mode);
+    // 先起始动画：ApplyDlgThemeMode 会整窗重绘，动画中的 pill_pos 必须保留起点。
+    StartThemeAnimation(seg, (float)target, 0.0f, 1.0f, 320, true, true);
+    if (changed)
+        ApplyDlgThemeMode(GetParent(seg), target);
+}
+
+void ThemeSegFinishDrag(HWND seg, int localX, bool canceled)
+{
+    g_theme_dragging = false;
+    int target = canceled ? g_theme_mode : ThemeSegSlotFromX(seg, localX);
+    if (target < 0)
+        target = 0;
+    if (target > 2)
+        target = 2;
+    g_theme_lens_active = true;
+    if (target != g_theme_mode)
+    {
+        StartThemeAnimation(seg, (float)target, 0.0f, 0.0f, 240, true, false);
+        ApplyDlgThemeMode(GetParent(seg), target);
+    }
+    else
+    {
+        StartThemeAnimation(seg, (float)target, 0.0f, 0.0f, 240, true, false);
+    }
 }
 
 LRESULT CALLBACK ThemeSegWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -1145,14 +1287,38 @@ LRESULT CALLBACK ThemeSegWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case WM_MOUSEMOVE:
         {
-            const int slot = ThemeSegSlotAt(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            g_theme_pointer_x = (float)x;
+            if (g_theme_pressed)
+            {
+                if (!g_theme_moved && std::abs(x - g_theme_down_x) >= S(4))
+                {
+                    g_theme_moved = true;
+                    g_theme_dragging = true;
+                    g_theme_lens_active = true;
+                    g_theme_anim_active = false;
+                    KillTimer(GetParent(hwnd), kThemeAnimTimer);
+                    g_theme_pill_pos = ThemeSegDragPos(hwnd, x);
+                    g_theme_lens_swell = 1.0f;
+                    g_theme_hover = -1;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                else if (g_theme_dragging)
+                {
+                    g_theme_pill_pos = ThemeSegDragPos(hwnd, x);
+                    g_theme_lens_swell = 1.0f;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
+            }
+            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+            const int slot = ThemeSegSlotAt(hwnd, x, y);
             if (slot != g_theme_hover)
             {
                 g_theme_hover = slot;
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
-            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
-            TrackMouseEvent(&tme);
             return 0;
         }
     case WM_MOUSELEAVE:
@@ -1164,13 +1330,31 @@ LRESULT CALLBACK ThemeSegWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_LBUTTONDOWN:
         {
-            const int slot = ThemeSegSlotAt(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            const int slot = ThemeSegSlotAt(hwnd, x, y);
             if (slot < 0)
                 return 0;
             SetFocus(hwnd);
+            g_theme_keyboard_focus = false;
             SetCapture(hwnd);
             g_theme_pressed = true;
+            g_theme_moved = false;
+            g_theme_dragging = false;
+            g_theme_down_x = x;
+            g_theme_down_y = y;
+            g_theme_down_slot = slot;
+            g_theme_pointer_x = (float)x;
             g_theme_hover = slot;
+            if (slot == g_theme_mode)
+            {
+                if (g_theme_anim_active)
+                    KillTimer(GetParent(hwnd), kThemeAnimTimer);
+                g_theme_anim_active = false;
+                g_theme_lens_active = true;
+                g_theme_pill_pos = (float)g_theme_mode;
+                g_theme_lens_swell = 0.0f;
+                StartThemeAnimation(hwnd, (float)g_theme_mode, 1.0f, 0.0f, 130, false, false);
+            }
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
@@ -1178,22 +1362,43 @@ LRESULT CALLBACK ThemeSegWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             if (!g_theme_pressed)
                 return 0;
+            const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            const bool was_dragging = g_theme_dragging;
             g_theme_pressed = false;
+            g_theme_dragging = false;
             if (GetCapture() == hwnd)
                 ReleaseCapture();
-            const int slot = ThemeSegSlotAt(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-            if (slot >= 0)
-                ApplyDlgThemeMode(GetParent(hwnd), slot);
+            if (was_dragging)
+            {
+                ThemeSegFinishDrag(hwnd, x, false);
+                return 0;
+            }
+            int target = ThemeSegSlotAt(hwnd, x, y);
+            if (target < 0)
+                target = g_theme_mode;
+            if (target != g_theme_mode)
+                ThemeSegSlideTo(hwnd, target);
             else
-                InvalidateRect(hwnd, nullptr, FALSE);
+            {
+                g_theme_lens_active = true;
+                StartThemeAnimation(hwnd, (float)g_theme_mode, 0.0f, 0.0f, 150, true, false);
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
     case WM_CAPTURECHANGED:
-        if ((HWND)lp != hwnd && g_theme_pressed)
+        if ((HWND)lp != hwnd && (g_theme_pressed || g_theme_dragging))
         {
+            const bool was_dragging = g_theme_dragging;
             g_theme_pressed = false;
+            g_theme_dragging = false;
             g_theme_hover = -1;
-            InvalidateRect(hwnd, nullptr, FALSE);
+            if (was_dragging)
+                ThemeSegFinishDrag(hwnd, (int)g_theme_pointer_x, true);
+            else if (g_theme_lens_active)
+                StartThemeAnimation(hwnd, (float)g_theme_mode, 0.0f, 0.0f, 150, true, false);
+            else
+                InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
     case WM_KEYDOWN:
@@ -1208,8 +1413,14 @@ LRESULT CALLBACK ThemeSegWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 next = 0;
             else if (wp == VK_END)
                 next = 2;
+            g_theme_keyboard_focus = true;
             if (next != cur)
-                ApplyDlgThemeMode(GetParent(hwnd), next);
+            {
+                g_theme_lens_active = true;
+                ThemeSegSlideTo(hwnd, next);
+            }
+            else
+                InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
     }
@@ -4409,6 +4620,8 @@ void ApplyDlgThemeMode(HWND hDlg, int mode)
     mode = (std::min)((std::max)(mode, 0), 2);
     const bool mode_changed = (g_theme_mode != mode);
     g_theme_mode = mode;
+    if (!g_theme_anim_active && !g_theme_dragging)
+        g_theme_pill_pos = (float)g_theme_mode;
     const bool dark = ResolveDarkUi(mode);
     if (dark != g_dark_ui)
     {
@@ -4645,6 +4858,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(hwnd, kBoardPollTimer);
         KillTimer(hwnd, kTabAnimTimer);
         KillTimer(hwnd, kSwitchAnimTimer);
+        KillTimer(hwnd, kThemeAnimTimer);
         g_switch_anims.clear();
         g_switch_drag_owner = nullptr;
         g_switch_drag_slot = -999;
@@ -4656,6 +4870,14 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_tab_moved = false;
         g_tab_hover = -1;
         g_tab_pill_pos = g_tab_lens_swell = g_tab_pointer_x = 0.0f;
+        g_theme_anim_active = false;
+        g_theme_lens_active = false;
+        g_theme_dragging = false;
+        g_theme_pressed = false;
+        g_theme_moved = false;
+        g_theme_keyboard_focus = false;
+        g_theme_down_slot = -1;
+        g_theme_pill_pos = g_theme_lens_swell = g_theme_pointer_x = 0.0f;
         g_theme_seg = nullptr;
         g_theme_hover = -1;
         g_theme_pressed = false;
@@ -5288,6 +5510,57 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 InvalidateRect(g_tab_strip, nullptr, FALSE);
             return TRUE;
         }
+        if (wp == kThemeAnimTimer)
+        {
+            if (!g_theme_anim_active)
+            {
+                KillTimer(hwnd, kThemeAnimTimer);
+                return TRUE;
+            }
+            const double a = (double)(GetTickCount64() - g_theme_anim_start) /
+                             (double)(std::max)(1, g_theme_anim_ms);
+            const float t = (float)(a < 0.0 ? 0.0 : (a > 1.0 ? 1.0 : a));
+            float e;
+            if (g_theme_anim_overshoot)
+            {
+                const float c1 = 0.85f;
+                const float c3 = c1 + 1.0f;
+                const float u = t - 1.0f;
+                e = 1.0f + c3 * u * u * u + c1 * u * u;
+            }
+            else
+            {
+                const float inv = 1.0f - t;
+                e = 1.0f - inv * inv * inv;
+            }
+            g_theme_pill_pos = g_theme_anim_from_pos +
+                               (g_theme_anim_to_pos - g_theme_anim_from_pos) * e;
+            float sw = g_theme_anim_from_swell +
+                       (g_theme_anim_to_swell - g_theme_anim_from_swell) * t +
+                       g_theme_anim_peak * std::sin(3.14159265f * t);
+            if (sw < 0.0f)
+                sw = 0.0f;
+            if (sw > 1.10f)
+                sw = 1.10f;
+            g_theme_lens_swell = sw;
+            if (t >= 1.0f)
+            {
+                g_theme_pill_pos = g_theme_anim_to_pos;
+                g_theme_lens_swell = g_theme_anim_to_swell;
+                g_theme_anim_active = false;
+                if (g_theme_anim_settle)
+                {
+                    g_theme_lens_active = false;
+                    g_theme_lens_swell = 0.0f;
+                    g_theme_pill_pos =
+                        (float)(std::min)((std::max)(g_theme_mode, 0), 2);
+                }
+                KillTimer(hwnd, kThemeAnimTimer);
+            }
+            if (g_theme_seg)
+                InvalidateRect(g_theme_seg, nullptr, FALSE);
+            return TRUE;
+        }
         if (wp == kSwitchAnimTimer)
         {
             const ULONGLONG now = GetTickCount64();
@@ -5456,6 +5729,7 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     g_theme_mode = PluginConfig::Instance().Layout().theme_mode;
     g_theme_mode = (std::min)((std::max)(g_theme_mode, 0), 2);
     g_dark_ui = ResolveDarkUi(g_theme_mode);
+    g_theme_pill_pos = (float)g_theme_mode;
 
     // Win11 圆角 + 标题栏/边框配色（旧系统失败自动忽略）
     ApplyUiTheme(hDlg, false);
@@ -5769,6 +6043,19 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     g_tab_pill_pos = 0.0f;
     g_tab_lens_swell = 0.0f;
     g_tab_pointer_x = 0.0f;
+    g_theme_anim_active = false;
+    g_theme_anim_settle = true;
+    g_theme_anim_overshoot = false;
+    g_theme_lens_active = false;
+    g_theme_dragging = false;
+    g_theme_pressed = false;
+    g_theme_moved = false;
+    g_theme_keyboard_focus = false;
+    g_theme_hover = -1;
+    g_theme_down_slot = -1;
+    g_theme_pill_pos = (float)g_theme_mode;
+    g_theme_lens_swell = 0.0f;
+    g_theme_pointer_x = 0.0f;
     SyncDetailVisible(hDlg);
     RefreshDeviceList(hDlg);
     SetTimer(hDlg, kBoardPollTimer, 1000, nullptr);
