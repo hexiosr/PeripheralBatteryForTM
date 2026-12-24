@@ -5316,7 +5316,10 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     SetTimer(hwnd, kRenameBlurTimer, 60, nullptr);
                 return TRUE;
             }
-            if ((id == IDC_UP || id == IDC_DOWN) && code == BN_CLICKED)
+            // 快速连点时第二次点击是 BN_DOUBLECLICKED，也要当成一次移动，
+            // 否则下移/上移点在第二下会被吞掉，表现为“不灵敏、按不动”。
+            if ((id == IDC_UP || id == IDC_DOWN) &&
+                (code == BN_CLICKED || code == BN_DOUBLECLICKED))
             {
                 const int dev = g_cur_dev;
                 if (self)
@@ -5330,7 +5333,8 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 SetFocus(GetDlgItem(hwnd, IDC_DEVLIST));
                 return TRUE;
             }
-            if (id == IDC_RESET_ORDER && code == BN_CLICKED)
+            if (id == IDC_RESET_ORDER &&
+                (code == BN_CLICKED || code == BN_DOUBLECLICKED))
             {
                 if (self)
                 {
