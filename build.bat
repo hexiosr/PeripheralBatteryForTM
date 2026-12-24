@@ -126,7 +126,7 @@ link /nologo /DLL /OUT:PeripheralBattery.dll /SUBSYSTEM:WINDOWS /OPT:REF /OPT:IC
     PluginConfig.obj ^
     PeripheralItem.obj BatteryDraw.obj PluginDisplay.obj PluginOptions.obj ^
     Plugin.obj dllmain.obj Plugin.res ^
-    kernel32.lib user32.lib gdi32.lib gdiplus.lib setupapi.lib hid.lib uuid.lib comdlg32.lib
+    kernel32.lib user32.lib gdi32.lib gdiplus.lib setupapi.lib hid.lib uuid.lib comdlg32.lib advapi32.lib
 if errorlevel 1 exit /b 1
 
 echo.

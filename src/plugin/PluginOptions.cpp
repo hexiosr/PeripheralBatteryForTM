@@ -6,6 +6,7 @@
 #include <gdiplus.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cwchar>
 #include <string>
 #include <vector>
@@ -26,6 +27,7 @@ constexpr UINT IDC_RENAME = 603;
 constexpr UINT IDC_RENAME_OK = 604;
 constexpr UINT IDC_RENAME_CANCEL = 605;
 constexpr UINT IDC_DEV_RESET = 606;
+constexpr UINT IDC_TITLE_CLOSE = 607;
 constexpr UINT_PTR kRenameBlurTimer = 1;
 constexpr UINT_PTR kApplyFeedbackTimer = 2;
 constexpr UINT kApplyFeedbackMs = 1600;
@@ -33,11 +35,10 @@ constexpr UINT IDC_DEVNAME = 590;
 constexpr UINT IDC_OK = 700;
 constexpr UINT IDC_CANCEL = 701;
 constexpr UINT IDC_APPLY = 702;
-constexpr UINT IDC_TAB_APP = 710;
-constexpr UINT IDC_TAB_REF = 711;
-constexpr UINT IDC_TAB_BOARD = 712;
 constexpr int kBoardCount = 3;
 constexpr UINT_PTR kBoardPollTimer = 3;
+constexpr UINT_PTR kTabAnimTimer = 4;
+constexpr UINT_PTR kSwitchAnimTimer = 5;
 
 constexpr int kRefFieldsCount = 19;
 constexpr UINT IDC_REF0 = 800;      // 800..818：刷新策略
@@ -45,7 +46,7 @@ constexpr UINT IDC_NUM0 = 880;      // 880..899：外观数值 dev*4 + i
 constexpr UINT IDC_NOREAD0 = 910;   // 910..914：无数据时显示的文本
 constexpr UINT IDC_SHOW_SEP = 916;
 constexpr UINT IDC_DBLCLICK_OPEN = 917;
-constexpr UINT IDC_DARK_UI = 918;
+constexpr UINT IDC_THEME_SEG = 918;
 constexpr UINT IDC_SHOWPCT0 = 920;  // 920..924：显示百分号
 constexpr UINT IDC_LAY0 = 930;      // 930..931：设备间距 / 左右边距
 constexpr UINT IDC_COLOR0 = 950;    // 950..979：外观配色 dev*6 + slot
@@ -59,6 +60,29 @@ constexpr size_t kDevNameMax = 31;
 // ---- 颜色：浅色 / 深色液态玻璃调色板 ----
 // 对话框里所有文字与基础色都通过下面这组函数取色，切换深浅色时只改 g_dark_ui。
 bool g_dark_ui = false;
+int g_theme_mode = 0;               // 0 跟随系统 / 1 浅色 / 2 深色
+HWND g_theme_seg = nullptr;
+int g_theme_hover = -1;
+bool g_theme_pressed = false;
+
+bool SystemPrefersDarkTheme()
+{
+    DWORD val = 1, cb = sizeof(val);
+    LONG r = RegGetValueW(HKEY_CURRENT_USER,
+                          L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                          L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &cb);
+    return r == ERROR_SUCCESS && val == 0;
+}
+
+bool ResolveDarkUi(int mode)
+{
+    if (mode == 1)
+        return false;
+    if (mode == 2)
+        return true;
+    return SystemPrefersDarkTheme();
+}
+
 inline COLORREF InkColor() { return g_dark_ui ? RGB(255, 255, 255) : RGB(15, 23, 42); }
 inline COLORREF Ink2Color() { return g_dark_ui ? RGB(255, 255, 255) : RGB(51, 65, 85); }
 inline COLORREF MutedColor() { return g_dark_ui ? RGB(203, 213, 225) : RGB(100, 116, 139); }
@@ -67,8 +91,8 @@ inline COLORREF AccentColor() { return g_dark_ui ? RGB(96, 165, 250) : RGB(37, 9
 inline COLORREF AccentDarkColor() { return g_dark_ui ? RGB(255, 255, 255) : RGB(29, 78, 216); }
 inline COLORREF AccentSoftColor() { return g_dark_ui ? RGB(30, 58, 95) : RGB(234, 242, 255); }
 inline COLORREF LineColor() { return g_dark_ui ? RGB(51, 65, 85) : RGB(226, 232, 240); }
-inline COLORREF FieldBgColor() { return g_dark_ui ? RGB(18, 26, 44) : RGB(245, 249, 255); }
-inline COLORREF InputBorderColor() { return g_dark_ui ? RGB(58, 75, 104) : RGB(213, 222, 235); }
+inline COLORREF InputBorderColor() { return g_dark_ui ? RGB(58, 75, 104) : RGB(221, 224, 241); }
+inline COLORREF FieldFillColor() { return g_dark_ui ? RGB(36, 44, 64) : RGB(246, 248, 255); }
 inline COLORREF DialogBgColor() { return g_dark_ui ? RGB(7, 11, 22) : RGB(243, 246, 251); }
 inline COLORREF WarmColor() { return g_dark_ui ? RGB(251, 191, 36) : RGB(180, 83, 9); }
 #define kInk InkColor()
@@ -79,11 +103,12 @@ inline COLORREF WarmColor() { return g_dark_ui ? RGB(251, 191, 36) : RGB(180, 83
 #define kAccentDark AccentDarkColor()
 #define kAccentSoft AccentSoftColor()
 #define kLine LineColor()
-#define kFieldBg FieldBgColor()
 #define kInputBorder InputBorderColor()
 #define kDialogBg DialogBgColor()
 #define kWarm WarmColor()
-constexpr DWORD kDlgStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | WS_CLIPCHILDREN;
+// 无系统标题栏/边框：客户区天然铺满整扇窗，顶部 40px 自绘液态玻璃标题栏（含关闭按钮）。
+// 不用 WS_THICKFRAME：该样式在对话框过程里会留下非客户区黑边，拖动改由标题栏显式触发原生移动。
+constexpr DWORD kDlgStyle = WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN;
 constexpr const wchar_t* kDeviceListClass = L"PeripheralBattery.DeviceList";
 constexpr const wchar_t* kBoardListClass = L"PeripheralBattery.BoardList";
 
@@ -98,6 +123,10 @@ struct DlgLayout
     int w = 0, h = 0;
     int margin = 0;
     int field_h = 0, field_inset = 0;
+
+    // 顶部自绘标题栏（与背景渐变连成一体）
+    int title_h = 0;
+    int title_close_x = 0, title_close_y = 0, title_close_w = 0, title_close_h = 0;
 
     // 三张主卡片
     int left_x = 0, left_y = 0, left_w = 0, left_h = 0, left_pad = 0;
@@ -126,8 +155,8 @@ struct DlgLayout
 
     // 外观页
     int sec1_title_y = 0, sec1_card_y = 0, sec1_card_h = 0;
-    int num_col_x[2] = {}, num_lbl_y[2] = {}, num_field_y[2] = {};
-    int num_field_w = 0;
+    int num_col_x[2] = {}, num_lbl_y[2] = {}, num_field_x[2] = {}, num_field_y[2] = {};
+    int num_cell_w = 0, num_row_h = 0, num_field_w = 0;
 
     int sec2_title_y = 0, sec2_card_y = 0, sec2_card_h = 0;
     int color_head_y = 0, color_row_y[2] = {};
@@ -141,7 +170,8 @@ struct DlgLayout
 
     // 刷新策略页
     int ref_title_y = 0, ref_sub_y = 0, ref_card_y = 0, ref_card_h = 0;
-    int ref_x[2] = {}, ref_field_w = 0;
+    int ref_x[2] = {}, ref_field_x[2] = {}, ref_field_w = 0;
+    int ref_cell_w = 0, ref_row_h = 0;
     int ref_lbl_y[8] = {}, ref_field_y[8] = {};
     int ref_callout_y = 0, ref_callout_h = 0;
     int ref_callout_pad = 0, ref_callout_icon = 0, ref_callout_text_x = 0;
@@ -153,10 +183,10 @@ struct DlgLayout
     int board_slot_h = 0;
 
     // 底部全局布局
-    int g_cap_x = 0, g_cap_w = 0;
     int g_lbl_x[2] = {}, g_lbl_w = 0, g_ed_x[2] = {}, g_ed_w = 0;
     int g_field_y = 0, g_field_h = 0;
-    int g_tog_x[3] = {}, g_tog_w[3] = {}, g_tog_y = 0, g_tog_h = 0;
+    int g_tog_x[2] = {}, g_tog_w[2] = {}, g_tog_y = 0, g_tog_h = 0;
+    int g_theme_x = 0, g_theme_y = 0, g_theme_w = 0, g_theme_h = 0;
     int g_reset_x = 0, g_reset_y = 0, g_reset_w = 0, g_reset_h = 0;
 
     // 底部按钮
@@ -287,7 +317,7 @@ const wchar_t* const kColorRows[3] = { L"高电量", L"中电量", L"低电量" 
 const wchar_t* const kColorHeads[2] = { L"深色任务栏", L"浅色任务栏" };
 const wchar_t* const kShowSepLabel = L"显示设备分隔线";
 const wchar_t* const kDblClickLabel = L"双击打开显示设置";
-const wchar_t* const kDarkUiLabel = L"深色模式";
+const wchar_t* const kThemeSegLabels[3] = { L"跟随系统", L"浅色", L"深色" };
 const wchar_t* const kShowPctLabel = L"显示百分号";
 const wchar_t* const kNoReadLabel = L"无数据时显示";
 const wchar_t* const kRefCalloutTitle = L"什么时候会查询电量";
@@ -340,6 +370,28 @@ std::wstring BoardDblClickLabel()
 }
 int g_rename_dev = -1;
 HWND g_name_edit = nullptr;
+// 改名 EDIT 的透明底图与子类化状态：不显示系统输入框白底，直接复用外层玻璃卡片像素
+HDC g_rename_bg_dc = nullptr;
+HBITMAP g_rename_bg_bmp = nullptr;
+HGDIOBJ g_rename_bg_old = nullptr;
+WNDPROC g_origRenameEditProc = nullptr;
+
+// 普通输入框直接交给原生 EDIT 自绘文字/选区/光标（背景色由 WM_CTLCOLOREDIT 提供），
+// 不再子类化接管 WM_PAINT；缓存同色画刷避免每次 CTLCOLOR 都新建 GDI 对象。
+HBRUSH g_field_bg_brush = nullptr;
+COLORREF g_field_bg_brush_color = 0;
+HBRUSH FieldBgBrush()
+{
+    const COLORREF c = FieldFillColor();
+    if (!g_field_bg_brush || g_field_bg_brush_color != c)
+    {
+        if (g_field_bg_brush)
+            DeleteObject(g_field_bg_brush);
+        g_field_bg_brush = CreateSolidBrush(c);
+        g_field_bg_brush_color = c;
+    }
+    return g_field_bg_brush;
+}
 
 COLORREF g_chip_color[kChipCount] = {};
 COLORREF g_cust_colors[16] = {};
@@ -349,6 +401,51 @@ HWND g_hover_btn = nullptr;
 int g_hover_row = -1;
 HWND g_hTip = nullptr;
 bool g_apply_feedback = false;
+
+// 分段导航液态玻璃透镜状态（单自绘控件，可拖拽切换）
+HWND g_tab_strip = nullptr;
+bool g_tab_lens_active = false;
+bool g_tab_dragging = false;
+bool g_tab_pressed = false;
+bool g_tab_moved = false;
+bool g_tab_keyboard_focus = false;
+int g_tab_down_x = 0;
+int g_tab_down_y = 0;
+int g_tab_down_slot = -1;
+int g_tab_hover = -1;
+float g_tab_pill_pos = 0.0f;
+float g_tab_lens_swell = 0.0f;
+float g_tab_pointer_x = 0.0f;
+bool g_tab_anim_active = false;
+bool g_tab_anim_settle = true;
+bool g_tab_anim_overshoot = false;
+float g_tab_anim_from_pos = 0.0f;
+float g_tab_anim_to_pos = 0.0f;
+float g_tab_anim_from_swell = 0.0f;
+float g_tab_anim_to_swell = 0.0f;
+float g_tab_anim_peak = 0.0f;
+ULONGLONG g_tab_anim_start = 0;
+int g_tab_anim_ms = 260;
+
+// 开关（GlassSwitch）拖拽 / 弹性回位状态：所有自绘开关共享一套弹簧与按压状态。
+struct SwitchAnim
+{
+    HWND owner = nullptr;   // 开关所属窗口：BS_OWNERDRAW 按钮或列表窗口
+    int slot = -1;          // 列表行号；按钮固定 -1
+    float pos = 0.0f;       // 当前滑块位置 0(关)..1(开)
+    float target = 0.0f;    // 弹簧目标位置
+    float vel = 0.0f;       // 速度（归一化位置/秒）
+    float press = 0.0f;     // 按压鼓起程度 0..1
+    float pressTarget = 0.0f;
+    bool pressed = false;
+    bool dragging = false;
+    int down_x = 0;
+    float down_pos = 0.0f;
+};
+std::vector<SwitchAnim> g_switch_anims;
+HWND g_switch_drag_owner = nullptr;
+int g_switch_drag_slot = -999;
+ULONGLONG g_switch_anim_last = 0;
 
 // 自绘标签没有自己的 HWND，用 TTF_SUBCLASS 的矩形工具恢复原来的悬停说明。
 constexpr UINT_PTR kTipNumBase = 0x7100;
@@ -551,7 +648,8 @@ void DrawSubCard(Gdiplus::Graphics& g, int x, int y, int w, int h, int radius)
 // 彩色玻璃小方块：设备/板载编号徽标用的着色玻璃，比实心色块更通透且有高光边。
 void DrawGlassTile(Gdiplus::Graphics& g, float x, float y, float size, COLORREF soft, COLORREF strong)
 {
-    const float r = size * 0.28f;
+    // 圆形玻璃徽标：和胶囊输入框、胶囊开关保持同一套圆润语言
+    const float r = size * 0.5f;
     Gdiplus::Color top, bot;
     if (g_dark_ui)
     {
@@ -597,36 +695,355 @@ void DrawGlassTile(Gdiplus::Graphics& g, float x, float y, float size, COLORREF 
 void PaintDialogChrome(HDC dc, int w, int h, int ox, int oy);
 void PaintControlBackdrop(HDC hdc, const RECT& rc, HWND ctl);
 
-// ---- 分段页签：一整条圆角浅灰轨道 + 白色圆角滑块（选中）+ 柔和阴影 ----
-// 每个页签按钮只画自己矩形内的部分（hDC 已按按钮裁剪），轨道宽度按当前
-// 设备实际显示的页签数收缩，避免隐藏「板载配置」后右侧露出半截轨道。
-// 注意：对话框是 WS_CLIPCHILDREN + 自绘按钮，系统默认按钮底色是灰色且父窗口
-// 不会替子按钮擦背景，所以每个自绘控件都必须先把整个矩形清成所在位置的底色。
-void DrawTabButton(HDC hdc, HWND ctl, const RECT& rc, int tab, bool on, bool hover, bool focus,
-                   const wchar_t* caption)
+// ---- 分段导航：单个自绘子窗口，整条轨道 + 可拖拽的液态玻璃透镜 ----
+// 对齐 liquid-glass-uni GlassTabs / tabLens：
+//  - 静止时：中性半透明胶囊轨道 + 瓷白/深灰中性玻璃滑块；
+//  - 按下 / 拖动 / 切换时：滑块化作透明透镜并膨胀（宽 +12%、高 +35%），
+//    跟随指针在页签间弹性滑行，松手吸附到最近页签；
+//  - 透镜内含色散边缘、镜面高光、指针光斑、内折射环，文字进入透镜内会变为高对比色。
+constexpr UINT IDC_TABSTRIP = 710;
+int TabPadX() { return S(16); }
+int TabPadY() { return S(10); }
+int TabVisibleCount() { return g_cur_dev == 4 ? 3 : 2; }
+float TabBasePillW() { return (float)g_lay.tab_btn_w - (float)g_lay.tab_inset * 2.0f; }
+float TabBasePillH() { return (float)g_lay.tab_h - (float)g_lay.tab_inset * 2.0f; }
+float TabSlotCenterLocalX(int slot)
 {
-    // 页签位于右侧白色卡片上；统一由 PaintControlBackdrop 按实际位置还原底图，
-    // 不再手写 FillRect，圆角外不会露出按钮灰底或上一次的残留文字。
-    PaintControlBackdrop(hdc, rc, ctl);
-    const DlgLayout& L = g_lay;
-    const int n = (g_cur_dev == 4) ? 3 : 2;
+    return (float)TabPadX() + (float)g_lay.tab_inset + TabBasePillW() * 0.5f +
+           (float)slot * (float)g_lay.tab_btn_w;
+}
+bool TabPointInTrackLocal(int x, int y)
+{
+    const int n = TabVisibleCount();
+    const int tx = TabPadX(), ty = TabPadY();
+    return x >= tx && x <= tx + g_lay.tab_btn_w * n &&
+           y >= ty && y <= ty + g_lay.tab_h;
+}
+int TabNearestSlotLocal(int x)
+{
+    const int n = TabVisibleCount();
+    const float raw = ((float)x - (TabSlotCenterLocalX(0))) / (float)g_lay.tab_btn_w;
+    int idx = (int)std::floor(raw + 0.5f);
+    if (idx < 0)
+        idx = 0;
+    if (idx > n - 1)
+        idx = n - 1;
+    return idx;
+}
+float TabDragPosLocal(int x)
+{
+    const int n = TabVisibleCount();
+    const float raw = ((float)x - TabSlotCenterLocalX(0)) / (float)g_lay.tab_btn_w;
+    if (raw < 0.0f)
+        return 0.0f;
+    if (raw > (float)(n - 1))
+        return (float)(n - 1);
+    return raw;
+}
 
-    // rc / hdc 都是按钮自身坐标：先换算按钮在对话框里的左上角，再把整条轨道的
-    // 对话框坐标平移进来。每个按钮的 DC 会按自身矩形裁剪，三段自然拼成一条轨道。
-    int bx = 0, by = 0;
-    if (ctl)
+// 静止滑块：对齐参考库 GlassTabs，干净的纯白 / 中性深灰胶囊 + 轻投影。
+// 不使用半透明分层渐变，避免 GDI+ 渐变边界在滑块中间留下横向亮线。
+void DrawTabFlatPill(Gdiplus::Graphics& g, float x, float y, float w, float h, float r, bool dk)
+{
+    // 轻投影：接触影 + 柔散影
+    FillRoundRect(g, x - 0.5f, y + 2.6f, w + 1.0f, h, r,
+                  Gdiplus::Color(dk ? 26 : 12, 0, 0, 0));
+    FillRoundRect(g, x, y + 1.2f, w, h, r,
+                  Gdiplus::Color(dk ? 58 : 26, dk ? 0 : 15, dk ? 0 : 23, dk ? 0 : 42));
+
+    Gdiplus::GraphicsPath pp;
+    AddRoundRect(pp, Gdiplus::RectF(x, y, w, h), r);
+    Gdiplus::SolidBrush body(dk ? Gdiplus::Color(252, 68, 72, 84)
+                                : Gdiplus::Color(255, 255, 255, 255));
+    g.FillPath(&body, &pp);
+
+    // 极淡的内描边让胶囊边缘干净，不再叠任何渐变高光。
+    Gdiplus::Pen inner(dk ? Gdiplus::Color(40, 0, 0, 0) : Gdiplus::Color(24, 76, 110, 165), 1.0f);
+    Gdiplus::GraphicsPath ip;
+    AddRoundRect(ip, Gdiplus::RectF(x + 1.2f, y + 1.2f, w - 2.4f, h - 2.4f),
+                 (std::max)(0.0f, r - 1.2f));
+    g.DrawPath(&inner, &ip);
+}
+
+// 截取当前 HDC 已绘制的像素（24bpp 自顶向下），供透镜做真实折射采样。
+struct HdcSnapshot24
+{
+    int w = 0;
+    int h = 0;
+    int stride = 0;
+    std::vector<BYTE> bits;
+};
+
+bool CaptureHdc24(HDC src, int x, int y, int w, int h, HdcSnapshot24& out)
+{
+    if (!src || w <= 0 || h <= 0)
+        return false;
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 24;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    HDC mem = CreateCompatibleDC(src);
+    if (!mem)
+        return false;
+    void* pbits = nullptr;
+    HBITMAP bmp = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &pbits, nullptr, 0);
+    if (!bmp || !pbits)
     {
-        RECT wr{};
-        GetWindowRect(ctl, &wr);
-        POINT pt{ wr.left, wr.top };
-        MapWindowPoints(HWND_DESKTOP, GetParent(ctl), &pt, 1);
-        bx = pt.x;
-        by = pt.y;
+        if (bmp)
+            DeleteObject(bmp);
+        DeleteDC(mem);
+        return false;
     }
-    const int track_x = L.tab_x - bx;
-    const int track_y = L.tab_y - by;
-    const int track_w = L.tab_btn_w * n;
-    const int track_h = L.tab_h;
+    HGDIOBJ old = SelectObject(mem, bmp);
+    BitBlt(mem, 0, 0, w, h, src, x, y, SRCCOPY);
+    SelectObject(mem, old);
+    out.w = w;
+    out.h = h;
+    out.stride = ((w * 3 + 3) / 4) * 4;
+    out.bits.resize((size_t)out.stride * (size_t)h);
+    const BYTE* px = (const BYTE*)pbits;
+    for (int row = 0; row < h; ++row)
+        memcpy(out.bits.data() + (size_t)row * out.stride,
+               px + (size_t)row * out.stride, (size_t)out.stride);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    return true;
+}
+
+// 活动透镜：对齐 liquid-glass-uni tabLens 的光学逻辑——透镜本体是清澈的，
+// 真正把下方已绘制的内容（背景、轨道、文字）放大折射进透镜里，再叠很轻的
+// 玻璃薄雾、边缘色散、指针光斑和镜面边，而不是盖一层浓白渐变。
+void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
+                      float x, float y, float w, float h, float r,
+                      float swell, float pointer_local_x, bool dk)
+{
+    const float cx = x + w * 0.5f;
+    const float cy = y + h * 0.5f;
+
+    // 多层柔和投影（离地阴影 + 接触阴影）
+    FillRoundRect(g, x + 1.0f, y + 5.0f, w - 2.0f, h, r,
+                  Gdiplus::Color(dk ? 46 : 18, 0, 0, 0));
+    FillRoundRect(g, x, y + 2.4f, w, h, r,
+                  Gdiplus::Color(dk ? 74 : 30, 0, 0, 0));
+    FillRoundRect(g, x, y + 1.0f, w, h, r,
+                  Gdiplus::Color(dk ? 60 : 22, 15, 23, 42));
+
+    Gdiplus::GraphicsPath lp;
+    AddRoundRect(lp, Gdiplus::RectF(x, y, w, h), r);
+    g.SetClip(&lp);
+
+    // 1) 真实折射：按透镜中心取一块稍小的源区域放大绘制，文字与背景会随透镜鼓起而放大。
+    if (snap.w > 0 && snap.h > 0)
+    {
+        Gdiplus::Bitmap shot(snap.w, snap.h, snap.stride, PixelFormat24bppRGB,
+                             const_cast<BYTE*>(snap.bits.data()));
+        const float grow = (std::max)(0.0f, (std::min)(1.10f, swell)) / 1.10f;
+        const float mag = 1.07f + 0.08f * grow;
+        const float sw = w / mag;
+        const float sh = h / mag;
+        float sx = cx - sw * 0.5f;
+        float sy = cy - sh * 0.5f;
+        if (sx < 0.0f)
+            sx = 0.0f;
+        if (sy < 0.0f)
+            sy = 0.0f;
+        if (sx + sw > (float)snap.w)
+            sx = (float)snap.w - sw;
+        if (sy + sh > (float)snap.h)
+            sy = (float)snap.h - sh;
+        if (sx < 0.0f)
+            sx = 0.0f;
+        if (sy < 0.0f)
+            sy = 0.0f;
+        g.DrawImage(&shot, Gdiplus::RectF(x, y, w, h), sx, sy, sw, sh, Gdiplus::UnitPixel);
+    }
+
+    // 2) 很轻的冷色玻璃薄雾：纯色半透明，不再用分层渐变，避免透镜里出现横向亮线
+    {
+        Gdiplus::SolidBrush mist(Gdiplus::Color(dk ? 22 : 14, 255, 255, 255));
+        g.FillPath(&mist, &lp);
+    }
+
+    // 3) 左右边缘窄色散带：被胶囊路径裁剪后只在两侧露出一点青 / 紫折光
+    {
+        Gdiplus::SolidBrush cyan(Gdiplus::Color(dk ? 56 : 42, 120, 220, 255));
+        g.FillRectangle(&cyan, x, y, 2.2f, h);
+        Gdiplus::SolidBrush violet(Gdiplus::Color(dk ? 52 : 38, 205, 140, 255));
+        g.FillRectangle(&violet, x + w - 2.2f, y, 2.2f, h);
+    }
+
+    // 4) 指针光斑：拖动时随指针柔和点亮透镜
+    {
+        const float radius = (std::max)(h * 0.72f, w * 0.14f);
+        float px = g_tab_dragging ? pointer_local_x : cx;
+        if (px < x + w * 0.20f)
+            px = x + w * 0.20f;
+        if (px > x + w * 0.80f)
+            px = x + w * 0.80f;
+        Gdiplus::GraphicsPath halo;
+        halo.AddEllipse(Gdiplus::RectF(px - radius, cy - radius * 0.62f,
+                                       radius * 2.0f, radius * 1.24f));
+        Gdiplus::PathGradientBrush pgb(&halo);
+        pgb.SetCenterColor(Gdiplus::Color(dk ? 58 : 86, 255, 255, 255));
+        Gdiplus::Color surround[1] = { Gdiplus::Color(0, 255, 255, 255) };
+        INT surroundCount = 1;
+        pgb.SetSurroundColors(surround, &surroundCount);
+        g.FillPath(&pgb, &halo);
+    }
+    g.ResetClip();
+
+    // 5) 外缘：细暗线 + 均匀的玻璃亮边（纯色描边，无渐变边界）
+    {
+        Gdiplus::Pen outer_shadow(Gdiplus::Color(dk ? 64 : 26, 0, 0, 0), 1.0f);
+        g.DrawPath(&outer_shadow, &lp);
+        Gdiplus::Pen rim(Gdiplus::Color(dk ? 150 : 175, 255, 255, 255), 1.3f);
+        g.DrawPath(&rim, &lp);
+    }
+}
+
+void PaintTabStrip(HDC hdc, HWND ctl)
+{
+    RECT cr{};
+    GetClientRect(ctl, &cr);
+    PaintControlBackdrop(hdc, cr, ctl);
+
+    const DlgLayout& L = g_lay;
+    const int n = TabVisibleCount();
+    const int tx_i = TabPadX(), ty_i = TabPadY();
+    const int th_i = L.tab_h;
+    const int btn_w = L.tab_btn_w;
+    const int tw_i = btn_w * n;
+    const float tx = (float)tx_i, ty = (float)ty_i;
+    const float tw = (float)tw_i, th = (float)th_i;
+    const float r = th * 0.5f;
+    const bool dk = g_dark_ui;
+
+    if (GdiplusToken())
+    {
+        Gdiplus::Graphics g(hdc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+
+        // ---- 轨道：对齐参考库的干净半透明中性胶囊（纯色填充 + 细边，不再叠多层渐变）----
+        {
+            Gdiplus::GraphicsPath tp;
+            AddRoundRect(tp, Gdiplus::RectF(tx, ty, tw, th), r);
+            Gdiplus::SolidBrush tb(dk ? Gdiplus::Color(22, 255, 255, 255)
+                                      : Gdiplus::Color(16, 15, 23, 42));
+            g.FillPath(&tb, &tp);
+            Gdiplus::Pen edge(dk ? Gdiplus::Color(34, 255, 255, 255)
+                                 : Gdiplus::Color(26, 255, 255, 255), 1.0f);
+            Gdiplus::GraphicsPath ep;
+            AddRoundRect(ep, Gdiplus::RectF(tx + 0.6f, ty + 0.6f, tw - 1.2f, th - 1.2f),
+                         (std::max)(0.0f, r - 0.6f));
+            g.DrawPath(&edge, &ep);
+        }
+
+        // ---- 滑块 / 活动透镜几何 ----
+        float lensX = 0.0f, lensY = 0.0f, lensW = 0.0f, lensH = 0.0f;
+        const float baseW = TabBasePillW();
+        const float baseH = TabBasePillH();
+        const float pos = g_tab_pill_pos;
+        const float cx = tx + (float)L.tab_inset + baseW * 0.5f + pos * (float)btn_w;
+        const float cy = ty + th * 0.5f;
+        const float swell = (std::max)(0.0f, (std::min)(1.10f, g_tab_lens_swell));
+
+        if (g_tab_lens_active)
+        {
+            lensW = baseW * (1.0f + 0.12f * swell);
+            lensH = baseH * (1.0f + 0.35f * swell);
+        }
+        else
+        {
+            lensW = baseW;
+            lensH = baseH;
+        }
+        lensX = cx - lensW * 0.5f;
+        lensY = cy - lensH * 0.5f;
+
+        // 静止状态先画瓷白滑块，文字压在上面；活动透镜则先画文字，再折射到透镜里
+        if (!g_tab_lens_active)
+            DrawTabFlatPill(g, lensX, lensY, lensW, lensH, baseH * 0.5f, dk);
+
+        // ---- 页签文字 ----
+        const wchar_t* caps[3] = { L"外观", L"刷新策略", L"板载配置" };
+        const COLORREF ink = dk ? RGB(255, 255, 255) : RGB(23, 23, 23);
+        const COLORREF muted = dk ? RGB(160, 160, 166) : RGB(115, 115, 115);
+        for (int i = 0; i < n; ++i)
+        {
+            const float slot_cx = tx + (float)btn_w * (float)i + (float)btn_w * 0.5f;
+            const int text_w = MeasureText(hdc, g_font_section, caps[i]);
+            bool lit = false;
+            if (g_tab_lens_active)
+            {
+                const float l0 = (float)slot_cx - (float)text_w * 0.5f;
+                const float l1 = (float)slot_cx + (float)text_w * 0.5f;
+                const float overlap = (std::min)(lensX + lensW, l1) - (std::max)(lensX, l0);
+                lit = overlap > (float)text_w * 0.45f;
+            }
+            else
+            {
+                lit = (i == g_cur_tab) || (!g_tab_pressed && i == g_tab_hover);
+            }
+            const COLORREF col = lit ? ink : muted;
+            DrawTextIn(hdc, g_font_section, col,
+                       tx_i + btn_w * i, ty_i, btn_w, th_i,
+                       caps[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        // ---- 活动透镜：截取刚画好的轨道与文字，放大折射进透镜 ----
+        if (g_tab_lens_active)
+        {
+            g.Flush(Gdiplus::FlushIntentionSync);
+            HdcSnapshot24 snap;
+            if (CaptureHdc24(hdc, 0, 0, cr.right - cr.left, cr.bottom - cr.top, snap))
+                DrawTabGlassLens(g, snap, lensX, lensY, lensW, lensH, lensH * 0.5f, swell,
+                                 g_tab_pointer_x, dk);
+        }
+
+        // 键盘聚焦时的焦点环（鼠标点击不显示）
+        if (g_tab_keyboard_focus && GetFocus() == ctl)
+        {
+            const int cur = (std::min)((std::max)(g_cur_tab, 0), n - 1);
+            const float fx = tx + (float)L.tab_inset + (float)cur * (float)btn_w;
+            const float fw = baseW;
+            const float fy = ty + (float)L.tab_inset;
+            const float fh = baseH;
+            Gdiplus::Pen fp(Gdiplus::Color(dk ? 210 : 180, 50, 145, 255),
+                            (Gdiplus::REAL)(std::max)(1.5f, (float)S(2)));
+            Gdiplus::GraphicsPath fr;
+            AddRoundRect(fr, Gdiplus::RectF(fx - 1.5f, fy - 1.5f, fw + 3.0f, fh + 3.0f),
+                         fh * 0.5f + 1.5f);
+            g.DrawPath(&fp, &fr);
+        }
+    }
+}
+
+// ---- 主题分段导航：跟随系统 / 浅色 / 深色 ----
+void ApplyDlgThemeMode(HWND hDlg, int mode);
+
+void PaintThemeSeg(HDC hdc, HWND ctl)
+{
+    RECT cr{};
+    GetClientRect(ctl, &cr);
+    PaintControlBackdrop(hdc, cr, ctl);
+    const int W = cr.right - cr.left;
+    const int H = cr.bottom - cr.top;
+    if (W <= 0 || H <= 0)
+        return;
+
+    const bool dk = g_dark_ui;
+    const int sel = (std::min)((std::max)(g_theme_mode, 0), 2);
+    const int inset = S(3);
+    const float slot_w = (float)W / 3.0f;
+    const float pill_x = (float)sel * slot_w + (float)inset;
+    const float pill_y = (float)inset;
+    const float pill_w = slot_w - (float)inset * 2.0f;
+    const float pill_h = (float)H - (float)inset * 2.0f;
 
     if (GdiplusToken())
     {
@@ -634,158 +1051,411 @@ void DrawTabButton(HDC hdc, HWND ctl, const RECT& rc, int tab, bool on, bool hov
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
 
-        // 玻璃轨道：半透明渐变 + 顶部反光 + 亮边，叠在卡片上透出底色
-        {
-            Gdiplus::GraphicsPath tp;
-            AddRoundRect(tp, Gdiplus::RectF((float)track_x, (float)track_y,
-                                             (float)track_w, (float)track_h),
-                         (float)S(11));
-            Gdiplus::LinearGradientBrush tb(
-                Gdiplus::RectF((float)track_x, (float)track_y, (float)track_w, (float)track_h),
-                g_dark_ui ? Gdiplus::Color(104, 8, 14, 30) : Gdiplus::Color(98, 255, 255, 255),
-                g_dark_ui ? Gdiplus::Color(72, 6, 10, 22) : Gdiplus::Color(58, 255, 255, 255), 90.0f);
-            g.FillPath(&tb, &tp);
-            g.SetClip(&tp);
-            Gdiplus::LinearGradientBrush thl(
-                Gdiplus::RectF((float)track_x, (float)track_y, (float)track_w,
-                               (float)track_h * 0.45f),
-                Gdiplus::Color(g_dark_ui ? 20 : 46, 255, 255, 255),
-                Gdiplus::Color(0, 255, 255, 255), 90.0f);
-            g.FillRectangle(&thl, (float)track_x, (float)track_y,
-                            (float)track_w, (float)track_h * 0.45f);
-            g.ResetClip();
-        }
-        Gdiplus::Pen edge(Gdiplus::Color(g_dark_ui ? 62 : 198, 255, 255, 255), 1.0f);
-        StrokeRoundRect(g, (float)track_x + 0.5f, (float)track_y + 0.5f,
-                        (float)track_w - 1.0f, (float)track_h - 1.0f, (float)S(11), edge);
+        const float r = (float)H * 0.5f;
+        Gdiplus::GraphicsPath tp;
+        AddRoundRect(tp, Gdiplus::RectF(0.0f, 0.0f, (float)W, (float)H), r);
+        Gdiplus::SolidBrush tb(dk ? Gdiplus::Color(22, 255, 255, 255)
+                                  : Gdiplus::Color(16, 15, 23, 42));
+        g.FillPath(&tb, &tp);
+        Gdiplus::Pen edge(dk ? Gdiplus::Color(34, 255, 255, 255)
+                             : Gdiplus::Color(26, 255, 255, 255), 1.0f);
+        Gdiplus::GraphicsPath ep;
+        AddRoundRect(ep, Gdiplus::RectF(0.6f, 0.6f, (float)W - 1.2f, (float)H - 1.2f),
+                     (std::max)(0.0f, r - 0.6f));
+        g.DrawPath(&edge, &ep);
 
-        const int pad = L.tab_inset;
-        const int px_i = rc.left + pad;
-        const int py_i = rc.top + pad;
-        const int pw_i = (rc.right - rc.left) - pad * 2;
-        const int ph_i = (rc.bottom - rc.top) - pad * 2;
-        if (on)
+        if (pill_w > 0.0f && pill_h > 0.0f)
+            DrawTabFlatPill(g, pill_x, pill_y, pill_w, pill_h, pill_h * 0.5f, dk);
+
+        if (GetFocus() == ctl && pill_w > 0.0f && pill_h > 0.0f)
         {
-            // 选中滑块：白玻璃渐变 + 下投影 + 亮边
-            const float px = (float)px_i;
-            const float py = (float)py_i;
-            const float pw = (float)pw_i;
-            const float ph = (float)ph_i;
-            FillRoundRect(g, px, py + 1.6f, pw, ph, (float)S(8),
-                          g_dark_ui ? Gdiplus::Color(38, 0, 0, 0) : Gdiplus::Color(24, 15, 23, 42));
-            Gdiplus::GraphicsPath pill;
-            AddRoundRect(pill, Gdiplus::RectF(px, py, pw, ph), (float)S(8));
-            Gdiplus::LinearGradientBrush pb2(
-                Gdiplus::RectF(px, py, pw, ph),
-                g_dark_ui ? Gdiplus::Color(244, 62, 80, 122) : Gdiplus::Color(248, 255, 255, 255),
-                g_dark_ui ? Gdiplus::Color(212, 44, 58, 94) : Gdiplus::Color(216, 255, 255, 255), 90.0f);
-            g.FillPath(&pb2, &pill);
-            Gdiplus::Pen pillEdge(Gdiplus::Color(g_dark_ui ? 132 : 238, 255, 255, 255), 1.2f);
-            StrokeRoundRect(g, px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, (float)S(8), pillEdge);
-            Gdiplus::Pen pillInner(g_dark_ui ? Gdiplus::Color(42, 0, 0, 0)
-                                             : Gdiplus::Color(24, 84, 120, 190), 1.0f);
-            StrokeRoundRect(g, px + 1.3f, py + 1.3f, pw - 2.6f, ph - 2.6f,
-                            (float)S(7), pillInner);
-            if (focus)
-            {
-                Gdiplus::Pen fp(g_dark_ui ? Gdiplus::Color(120, 96, 165, 250)
-                                          : Gdiplus::Color(70, 59, 130, 246), 1.0f);
-                StrokeRoundRect(g, px + 1.5f, py + 1.5f, pw - 3.0f, ph - 3.0f, (float)S(7), fp);
-            }
-        }
-        else if (hover)
-        {
-            // 悬停：在轨道上浮一层很淡的白
-            FillRoundRect(g, (float)px_i, (float)py_i, (float)pw_i, (float)ph_i,
-                          (float)S(8), Gdiplus::Color(g_dark_ui ? 38 : 126, 255, 255, 255));
+            Gdiplus::Pen fp(Gdiplus::Color(dk ? 210 : 180, 50, 145, 255),
+                            (Gdiplus::REAL)(std::max)(1.5f, (float)S(2)));
+            Gdiplus::GraphicsPath fr;
+            AddRoundRect(fr, Gdiplus::RectF(pill_x - 1.5f, pill_y - 1.5f,
+                                            pill_w + 3.0f, pill_h + 3.0f),
+                         pill_h * 0.5f + 1.5f);
+            g.DrawPath(&fp, &fr);
         }
     }
 
-    // 页签字重和颜色保持统一，选中态只靠白色滑块区分，不再加粗或加深文字。
-    DrawTextIn(hdc, g_font_base, kInk2,
-               rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
-               caption, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    const COLORREF ink = dk ? RGB(255, 255, 255) : RGB(23, 23, 23);
+    const COLORREF muted = dk ? RGB(160, 160, 166) : RGB(115, 115, 115);
+    for (int i = 0; i < 3; ++i)
+    {
+        const bool lit = (i == sel) || (!g_theme_pressed && i == g_theme_hover);
+        DrawTextIn(hdc, g_font_base, lit ? ink : muted,
+                   (int)(slot_w * (float)i), 0, (int)slot_w, H,
+                   kThemeSegLabels[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 }
 
-void DrawSwitch(HDC dc, int x, int y, int w, int h, bool on)
+int ThemeSegSlotAt(HWND hwnd, int x, int y)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    const int w = cr.right - cr.left;
+    const int h = cr.bottom - cr.top;
+    if (w <= 0 || h <= 0 || y < 0 || y >= h)
+        return -1;
+    int slot = (int)std::floor((float)x * 3.0f / (float)w);
+    if (slot < 0)
+        slot = 0;
+    if (slot > 2)
+        slot = 2;
+    return slot;
+}
+
+LRESULT CALLBACK ThemeSegWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+        {
+            PAINTSTRUCT ps{};
+            HDC dc = BeginPaint(hwnd, &ps);
+            RECT cr{};
+            GetClientRect(hwnd, &cr);
+            const int w = cr.right - cr.left, h = cr.bottom - cr.top;
+            HDC mem = CreateCompatibleDC(dc);
+            HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            PaintThemeSeg(mem, hwnd);
+            BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+    case WM_GETDLGCODE:
+        return DLGC_WANTARROWS;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT)
+        {
+            SetCursor(LoadCursorW(nullptr, IDC_HAND));
+            return TRUE;
+        }
+        break;
+    case WM_MOUSEMOVE:
+        {
+            const int slot = ThemeSegSlotAt(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            if (slot != g_theme_hover)
+            {
+                g_theme_hover = slot;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+            return 0;
+        }
+    case WM_MOUSELEAVE:
+        if (!g_theme_pressed && g_theme_hover != -1)
+        {
+            g_theme_hover = -1;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONDOWN:
+        {
+            const int slot = ThemeSegSlotAt(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            if (slot < 0)
+                return 0;
+            SetFocus(hwnd);
+            SetCapture(hwnd);
+            g_theme_pressed = true;
+            g_theme_hover = slot;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+    case WM_LBUTTONUP:
+        {
+            if (!g_theme_pressed)
+                return 0;
+            g_theme_pressed = false;
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            const int slot = ThemeSegSlotAt(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            if (slot >= 0)
+                ApplyDlgThemeMode(GetParent(hwnd), slot);
+            else
+                InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+    case WM_CAPTURECHANGED:
+        if ((HWND)lp != hwnd && g_theme_pressed)
+        {
+            g_theme_pressed = false;
+            g_theme_hover = -1;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_KEYDOWN:
+        {
+            const int cur = (std::min)((std::max)(g_theme_mode, 0), 2);
+            int next = cur;
+            if (wp == VK_LEFT)
+                next = (std::max)(0, cur - 1);
+            else if (wp == VK_RIGHT)
+                next = (std::min)(2, cur + 1);
+            else if (wp == VK_HOME)
+                next = 0;
+            else if (wp == VK_END)
+                next = 2;
+            if (next != cur)
+                ApplyDlgThemeMode(GetParent(hwnd), next);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// ---- 开关：对齐 liquid-glass-uni GlassSwitch ----
+// 参考库就是干净的纯色胶囊轨道 + 纯白长胶囊滑钮（仅柔和投影），不叠高光/描边；
+// 支持点击切换、横向拖拽（滑钮跟手、按压放大 1.13 倍并带弹簧回弹），轨道颜色连续过渡。
+void DrawSwitch(HDC dc, int x, int y, int w, int h, bool on, float pos = -1.0f, float press = 0.0f)
 {
     if (!GdiplusToken())
         return;
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-
-    // 轨道做纵向渐变 + 顶部玻璃反光；关闭态用中性冷灰，不再偏蓝。
-    Gdiplus::RectF track((float)x, (float)y, (float)w, (float)h);
     const bool dk = g_dark_ui;
-    Gdiplus::LinearGradientBrush track_brush(
-        track,
-        Gp(on ? RGB(80, 164, 255) : (dk ? RGB(66, 78, 100) : RGB(228, 235, 245))),
-        Gp(on ? RGB(20, 104, 240) : (dk ? RGB(44, 54, 74) : RGB(199, 211, 227))), 90.0f);
-    Gdiplus::GraphicsPath track_path;
-    AddRoundRect(track_path, track, (float)h * 0.5f);
-    g.FillPath(&track_brush, &track_path);
-    g.SetClip(&track_path);
-    Gdiplus::LinearGradientBrush track_hl(
-        Gdiplus::RectF((float)x, (float)y, (float)w, (float)h * 0.55f),
-        Gdiplus::Color(on ? (dk ? 96 : 118) : (dk ? 52 : 95), 255, 255, 255),
-        Gdiplus::Color(0, 255, 255, 255), 90.0f);
-    g.FillRectangle(&track_hl, (float)x, (float)y, (float)w, (float)h * 0.55f);
-    Gdiplus::LinearGradientBrush track_shade(
-        Gdiplus::RectF((float)x, (float)y + (float)h * 0.74f, (float)w, (float)h * 0.26f),
-        Gdiplus::Color(0, 15, 23, 42), Gdiplus::Color(on ? 34 : 20, dk ? 0 : 15, dk ? 0 : 23, dk ? 0 : 42), 90.0f);
-    g.FillRectangle(&track_shade, (float)x, (float)y + (float)h * 0.74f,
-                    (float)w, (float)h * 0.26f);
-    g.ResetClip();
-    Gdiplus::Pen track_edge(dk ? Gdiplus::Color(on ? 76 : 48, 255, 255, 255)
-                               : Gdiplus::Color(on ? 44 : 30, 15, 23, 42), 1.0f);
-    g.DrawPath(&track_edge, &track_path);
 
-    // 滑块：带轻微纵向渐变和柔和投影的玻璃球
-    const float d = (float)h - 6.0f;
-    const float kx = on ? (float)(x + w) - d - 3.0f : (float)x + 3.0f;
-    const float ky = (float)y + 3.0f;
-    Gdiplus::SolidBrush shadow(dk ? Gdiplus::Color(64, 0, 0, 0) : Gdiplus::Color(38, 15, 23, 42));
-    g.FillEllipse(&shadow, kx, ky + 0.9f, d, d);
-    Gdiplus::LinearGradientBrush knob(Gdiplus::RectF(kx, ky, d, d),
-                                      dk ? Gdiplus::Color(255, 250, 252, 255) : Gdiplus::Color(255, 255, 255, 255),
-                                      dk ? Gdiplus::Color(255, 206, 216, 235) : Gdiplus::Color(255, 241, 246, 253), 90.0f);
-    g.FillEllipse(&knob, kx, ky, d, d);
-    Gdiplus::Pen knob_edge(dk ? Gdiplus::Color(56, 0, 0, 0) : Gdiplus::Color(26, 15, 23, 42), 1.0f);
-    g.DrawEllipse(&knob_edge, kx + 0.5f, ky + 0.5f, d - 1.0f, d - 1.0f);
+    float t = (pos < 0.0f) ? (on ? 1.0f : 0.0f) : pos;
+    if (t < 0.0f)
+        t = 0.0f;
+    if (t > 1.0f)
+        t = 1.0f;
+    float pr = press;
+    if (pr < 0.0f)
+        pr = 0.0f;
+    if (pr > 1.0f)
+        pr = 1.0f;
+
+    auto mix = [](const Gdiplus::Color& a, const Gdiplus::Color& b, float k) -> Gdiplus::Color
+    {
+        auto ch = [k](BYTE va, BYTE vb) -> BYTE
+        {
+            return (BYTE)((float)va + ((float)vb - (float)va) * k + 0.5f);
+        };
+        return Gdiplus::Color(ch(a.GetA(), b.GetA()), ch(a.GetR(), b.GetR()),
+                              ch(a.GetG(), b.GetG()), ch(a.GetB(), b.GetB()));
+    };
+
+    const float fx = (float)x, fy = (float)y, fw = (float)w, fh = (float)h;
+    const float tr = fh * 0.5f;
+
+    // 轨道：纯色填充（关闭 #d6d9de / 开启 #3478f6），不画顶部高光带和描边，
+    // 避免 GDI+ 渐变边界回卷产生横贯轨道的白线，也更贴近参考演示的干净观感。
+    const Gdiplus::Color off_col = dk ? Gdiplus::Color(255, 78, 84, 100)
+                                      : Gdiplus::Color(255, 214, 217, 222);
+    const Gdiplus::Color on_col(255, 52, 120, 246);
+    FillRoundRect(g, fx, fy, fw, fh, tr, mix(off_col, on_col, t));
+
+    // 纯白长胶囊滑钮：宽 59.1%、高 85%，位置由 pos 决定，按压放大 1.13 倍
+    const float kw0 = fw * 0.591f;
+    const float kh0 = fh * 0.85f;
+    const float inset = fw * 0.033f;
+    const float travel = fw - inset * 2.0f - kw0;
+    const float scale = 1.0f + 0.13f * pr;
+    const float kw = kw0 * scale;
+    const float kh = kh0 * scale;
+    const float center_x = fx + inset + kw0 * 0.5f + t * travel;
+    const float center_y = fy + fh * 0.5f;
+    const float kx = center_x - kw * 0.5f;
+    const float ky = center_y - kh * 0.5f;
+    const float kr = kh * 0.5f;
+
+    // 柔和投影，模拟 box-shadow: 0 1px 3px rgba(24,34,55,.23)
+    const int sh_a = (int)((dk ? 58.0f : 40.0f) + 22.0f * pr + 0.5f);
+    FillRoundRect(g, kx - 0.7f, ky + 1.2f, kw + 1.4f, kh + 1.0f, kr + 0.7f,
+                  Gdiplus::Color((BYTE)(sh_a * 0.45f + 0.5f), 24, 34, 55));
+    FillRoundRect(g, kx, ky + 1.0f, kw, kh, kr, Gdiplus::Color((BYTE)sh_a, 24, 34, 55));
+
+    // 滑钮本体：纯白，不加渐变高光和边缘描边
+    FillRoundRect(g, kx, ky, kw, kh, kr, Gdiplus::Color(255, 255, 255, 255));
+}
+
+// ---- 开关拖拽与弹簧动画辅助 ----
+SwitchAnim* FindSwitchAnim(HWND owner, int slot, bool create, float initPos)
+{
+    for (auto& a : g_switch_anims)
+    {
+        if (a.owner == owner && a.slot == slot)
+            return &a;
+    }
+    if (!create)
+        return nullptr;
+    SwitchAnim a;
+    a.owner = owner;
+    a.slot = slot;
+    a.pos = initPos;
+    a.target = initPos;
+    g_switch_anims.push_back(a);
+    return &g_switch_anims.back();
+}
+
+void EnsureSwitchTimer(HWND owner)
+{
+    if (!owner)
+        return;
+    if (HWND dlg = GetParent(owner))
+        SetTimer(dlg, kSwitchAnimTimer, 12, nullptr);
+}
+
+float SwitchTravelPx()
+{
+    // 与 DrawSwitch 中几何一致：轨道宽 S(36) 的 34.3% 为滑块行程。
+    return (float)S(36) * 0.343f;
+}
+
+// 读取开关当前应显示的滑块位置和按压鼓起程度；如果外部状态变化（点击/键盘/重置），
+// 自动把目标更新并启动弹簧动画，不需要每个调用点单独维护动画状态。
+void GetSwitchVisual(HWND owner, int slot, bool on, float& pos, float& press)
+{
+    const float want = on ? 1.0f : 0.0f;
+    SwitchAnim* a = FindSwitchAnim(owner, slot, true, want);
+    if (!a->pressed && !a->dragging)
+    {
+        if (std::fabs(a->target - want) > 0.001f)
+        {
+            a->target = want;
+            if (std::fabs(a->pos - want) > 0.001f || std::fabs(a->vel) > 0.001f)
+                EnsureSwitchTimer(owner);
+        }
+    }
+    pos = a->pos;
+    press = a->press;
+}
+
+void SwitchPressBegin(HWND owner, int slot, bool on, int x)
+{
+    const float want = on ? 1.0f : 0.0f;
+    SwitchAnim* a = FindSwitchAnim(owner, slot, true, want);
+    a->pressed = true;
+    a->dragging = false;
+    a->down_x = x;
+    a->down_pos = a->pos;
+    a->pressTarget = 1.0f;
+    a->vel = 0.0f;
+    a->target = want;
+    g_switch_drag_owner = owner;
+    g_switch_drag_slot = slot;
+    EnsureSwitchTimer(owner);
+    InvalidateRect(owner, nullptr, FALSE);
+}
+
+void SwitchPressMove(HWND owner, int slot, int x)
+{
+    if (g_switch_drag_owner != owner || g_switch_drag_slot != slot)
+        return;
+    SwitchAnim* a = FindSwitchAnim(owner, slot, false, 0.0f);
+    if (!a || !a->pressed)
+        return;
+    const int dx = x - a->down_x;
+    if (!a->dragging && std::abs(dx) >= S(3))
+        a->dragging = true;
+    if (!a->dragging)
+        return;
+    float np = a->down_pos + (float)dx / SwitchTravelPx();
+    if (np < 0.0f)
+        np = 0.0f;
+    if (np > 1.0f)
+        np = 1.0f;
+    a->pos = np;
+    a->target = np;
+    a->vel = 0.0f;
+    InvalidateRect(owner, nullptr, FALSE);
+}
+
+// 结束按压/拖拽：返回状态是否改变；newOn 为最终开关态。
+bool SwitchPressEnd(HWND owner, int slot, bool canceled, bool currentOn, bool& newOn)
+{
+    if (g_switch_drag_owner == owner && g_switch_drag_slot == slot)
+    {
+        g_switch_drag_owner = nullptr;
+        g_switch_drag_slot = -999;
+    }
+    SwitchAnim* a = FindSwitchAnim(owner, slot, false, 0.0f);
+    if (!a || !a->pressed)
+    {
+        newOn = currentOn;
+        return false;
+    }
+    a->pressed = false;
+    a->pressTarget = 0.0f;
+    if (a->dragging)
+    {
+        a->dragging = false;
+        newOn = !canceled && a->pos >= 0.5f;
+    }
+    else
+    {
+        newOn = canceled ? currentOn : !currentOn;
+    }
+    a->target = newOn ? 1.0f : 0.0f;
+    a->vel = 0.0f;
+    EnsureSwitchTimer(owner);
+    InvalidateRect(owner, nullptr, FALSE);
+    return newOn != currentOn;
+}
+
+// 不能切换时（如拖走当前生效的板载配置）让滑块弹回原状态。
+void SnapSwitchTo(HWND owner, int slot, bool on)
+{
+    SwitchAnim* a = FindSwitchAnim(owner, slot, false, 0.0f);
+    if (!a)
+        return;
+    a->pressed = false;
+    a->dragging = false;
+    a->pressTarget = 0.0f;
+    a->target = on ? 1.0f : 0.0f;
+    EnsureSwitchTimer(owner);
+    InvalidateRect(owner, nullptr, FALSE);
 }
 
 
-// 输入框：圆角玻璃面板底色与内嵌 EDIT 的背景保持一致，避免 EDIT 在内部留下矩形底色块；
-// 只靠圆角描边、顶部细高光和聚焦蓝边表现玻璃质感。
+// 输入框：半高胶囊圆角，内填与原生 EDIT 背景画刷完全一致的实色底，保证文字由系统原生绘制时
+// 胶囊内部和边框之间没有色差接缝；再叠细边、内高光和聚焦蓝边。
 void DrawFieldBox(HDC dc, int x, int y, int w, int h, bool focused)
 {
     if (!GdiplusToken())
         return;
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    const float radius = (float)S(12);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    const float radius = (float)h * 0.5f;
+    // 实色圆角底：与 EDIT 的 WM_CTLCOLOREDIT 实心画刷同色，原生 EDIT 矩形被包在胶囊内。
     {
-        Gdiplus::GraphicsPath fp;
-        AddRoundRect(fp, Gdiplus::RectF((float)x, (float)y, (float)w, (float)h), radius);
-        Gdiplus::SolidBrush fill(Gp(kFieldBg));
-        g.FillPath(&fill, &fp);
+        Gdiplus::GraphicsPath fillp;
+        AddRoundRect(fillp, Gdiplus::RectF((float)x + 0.55f, (float)y + 0.55f,
+                                           (float)w - 1.1f, (float)h - 1.1f),
+                     radius - 0.55f);
+        Gdiplus::SolidBrush fill(Gp(FieldFillColor()));
+        g.FillPath(&fill, &fillp);
     }
     if (focused)
     {
         Gdiplus::Pen glow(g_dark_ui ? Gdiplus::Color(76, 96, 165, 250)
                                     : Gdiplus::Color(58, 59, 130, 246), 3.0f);
         StrokeRoundRect(g, (float)x + 1.2f, (float)y + 1.2f,
-                        (float)w - 2.4f, (float)h - 2.4f, radius - 0.7f, glow);
+                        (float)w - 2.4f, (float)h - 2.4f, radius - 1.2f, glow);
     }
-    Gdiplus::Pen pen(focused ? Gp(kAccent) : Gp(kInputBorder), focused ? 1.5f : 1.0f);
-    StrokeRoundRect(g, (float)x + 0.5f, (float)y + 0.5f,
-                    (float)w - 1.0f, (float)h - 1.0f, radius, pen);
-    // 内侧微光只贴着描边，不进入 EDIT 区域，避免出现「框中框」。
-    Gdiplus::Pen gloss(g_dark_ui ? Gdiplus::Color(30, 255, 255, 255)
-                                 : Gdiplus::Color(120, 255, 255, 255), 1.0f);
-    StrokeRoundRect(g, (float)x + 1.6f, (float)y + 1.6f,
-                    (float)w - 3.2f, (float)h - 3.2f, radius - 1.0f, gloss);
+    Gdiplus::Pen pen(focused ? Gp(kAccent) : Gp(kInputBorder), focused ? 1.5f : 1.1f);
+    StrokeRoundRect(g, (float)x + 0.55f, (float)y + 0.55f,
+                    (float)w - 1.1f, (float)h - 1.1f, radius - 0.55f, pen);
+    // 内侧柔光贴边，不覆盖内部透明区域。
+    Gdiplus::Pen gloss(g_dark_ui ? Gdiplus::Color(46, 255, 255, 255)
+                                 : Gdiplus::Color(168, 255, 255, 255), 1.0f);
+    StrokeRoundRect(g, (float)x + 1.65f, (float)y + 1.65f,
+                    (float)w - 3.3f, (float)h - 3.3f, radius - 1.65f, gloss);
 }
 
 enum class DeviceGlyph { Gamepad, Mouse, Keyboard };
@@ -905,16 +1575,18 @@ void DrawGamepadGlyph(Gdiplus::Graphics& g, float x, float y, float u,
 
 void DrawDeviceTile(HDC dc, int x, int y, int size, int dev)
 {
-    COLORREF soft = RGB(234, 242, 255), strong = kAccent;
-    strong = DeviceStyleFor(dev, soft);
+    COLORREF soft = RGB(234, 242, 255);
+    const COLORREF strong = DeviceStyleFor(dev, soft);
     if (!GdiplusToken())
         return;
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    DrawGlassTile(g, (float)x, (float)y, (float)size, soft, strong);
-    const COLORREF icon_color = g_dark_ui ? MixColor(strong, RGB(255, 255, 255), 0.52f) : strong;
-    const COLORREF cut_color = g_dark_ui ? MixColor(RGB(12, 18, 34), strong, 0.32f) : soft;
+    // 设备图标不再带背景框/玻璃底块，直接以设备主题色画在卡片上。
+    const COLORREF icon_color = g_dark_ui ? MixColor(strong, RGB(255, 255, 255), 0.42f)
+                                          : MixColor(strong, RGB(16, 24, 40), 0.12f);
+    // 手柄剪影上的按键挖空直接用卡片底色的近似值，不再用彩色玻璃底的 soft。
+    const COLORREF cut_color = g_dark_ui ? RGB(22, 29, 46) : RGB(234, 236, 247);
     const Gdiplus::Color ink = Gp(icon_color);
     switch (DeviceGlyphFor(dev))
     {
@@ -973,26 +1645,29 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     MeasureText(hdc, g_font_name, L"国Ag", &thName);
 
     L.margin = S(compact ? 16 : 24);
+    L.title_h = S(40);
     L.field_h = S(compact ? 28 : 29);
-    // 圆角为 12px、描边 1.5px：内嵌 5px 才能让子 EDIT 的方角完全
-    // 落在圆角内，不会在左上角盖掉一小段描边（看起来像白色缺口）。
+    // 输入框做成半高胶囊圆角；内嵌 5px 让子 EDIT 的四角完全落在胶囊轮廓内，
+    // 同时保留足够的行高，文字不会被裁切。
     L.field_inset = S(5);
     L.bottom_pad = S(compact ? 12 : 16);
 
-    // 先算出底部全局布局行需要的宽度，必要时把窗口加宽。
-    const int g_cap_w = MeasureText(hdc, g_font_section, L"全局布局");
+    // 底部全局布局行：两组数值 + 两个开关 + 主题三档分段导航，去掉标题后等间距铺满卡片。
     const int g_lbl_w = Max2(MeasureText(hdc, g_font_base, kLayoutFields[0].label),
                              MeasureText(hdc, g_font_base, kLayoutFields[1].label));
     const int g_ed_w = Max2(S(48), MeasureText(hdc, g_font_base, L"86400") + S(18));
     const int g_tog_w0 = MeasureText(hdc, g_font_base, kShowSepLabel) + S(10) + S(36);
     const int g_tog_w1 = MeasureText(hdc, g_font_base, kDblClickLabel) + S(10) + S(36);
-    const int g_tog_w2 = MeasureText(hdc, g_font_base, kDarkUiLabel) + S(10) + S(36);
+    const int g_seg_slot_w =
+        Max2(Max2(MeasureText(hdc, g_font_base, kThemeSegLabels[0]),
+                  MeasureText(hdc, g_font_base, kThemeSegLabels[1])),
+             MeasureText(hdc, g_font_base, kThemeSegLabels[2])) + S(18);
+    const int g_seg_w = g_seg_slot_w * 3 + S(4);
     const int g_reset_w = Max2(S(96), MeasureText(hdc, g_font_base, L"全部恢复默认") + S(24));
-    // 底部全局布局行：标题 + 两组数值 + 三个开关共 6 组，等间距铺满整张卡片
     const int g_gap_min = S(compact ? 12 : 16);
-    const int g_need = 2 * L.bottom_pad + g_cap_w +
-                       (g_lbl_w + S(6) + g_ed_w) * 2 + g_tog_w0 + g_tog_w1 + g_tog_w2 +
-                       5 * g_gap_min;
+    const int g_field_w = g_lbl_w + S(6) + g_ed_w;
+    const int g_need = 2 * L.bottom_pad + g_field_w * 2 + g_tog_w0 + g_tog_w1 +
+                       g_seg_w + 4 * g_gap_min;
     const int bottom_need = g_need;
     const int left_pad = S(compact ? 18 : 20);
     int max_list_name = 0;
@@ -1003,8 +1678,12 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
                             max_list_name + S(113) + left_pad * 2);
     L.w = Max2(S(compact ? 760 : 810), bottom_need + 2 * L.margin);
 
-    // 标题栏已经显示“外设电量显示”，窗口内不再重复做一块品牌头图。
-    const int cards_top = L.margin;
+    // 标题栏本身也是液态玻璃背景，文字直接叠在极光渐变上，不再重复做品牌头图。
+    L.title_close_w = S(32);
+    L.title_close_h = S(32);
+    L.title_close_x = L.w - S(16) - L.title_close_w;
+    L.title_close_y = (L.title_h - L.title_close_h) / 2;
+    const int cards_top = L.title_h + S(compact ? 2 : 6);
 
     // 左右卡片
     L.left_w = left_w;
@@ -1051,7 +1730,7 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.tab_y = L.name_y + L.name_h + S(compact ? 10 : 12);
     L.tab_w = L.content_w;
     L.tab_h = S(compact ? 32 : 34);
-    L.tab_inset = S(3);
+    L.tab_inset = S(4);
     L.tab_btn_y = L.tab_y;
     L.tab_btn_h = L.tab_h;
     L.tab_btn_w = L.tab_w / 3;
@@ -1061,25 +1740,32 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.body_y = L.tab_y + L.tab_h + S(compact ? 12 : 16);
 
     const int card_pad = S(compact ? 8 : 10);
-    const int col_gap = S(compact ? 10 : 14);
-    const int row_gap = S(compact ? 6 : 8);
-    const int lbl_gap = S(4);
     const int sec_gap = S(compact ? 8 : 12);
+    // 表单行：两列左右的「标签 + 短胶囊输入框」网格，行高统一、分隔线对齐。
+    const int form_pad_x = S(compact ? 12 : 14);
+    const int form_pad_y = S(compact ? 10 : 12);
+    const int form_col_gap = S(compact ? 18 : 24);
+    const int form_row_gap = S(compact ? 6 : 8);
+    const int form_row_h = Max2(L.field_h + S(8), S(compact ? 32 : 36));
 
     // ---- 外观页：阈值/尺寸 ----
     int y = L.body_y;
     L.sec1_title_y = y;
     y += thSection + S(6);
     L.sec1_card_y = y;
-    // 阈值/尺寸只需要放两三位数字，不让输入框横向铺满半张卡片。
-    L.num_field_w = Min2((L.content_w - card_pad * 2 - col_gap) / 2, S(150));
-    L.num_col_x[0] = L.content_x + card_pad;
-    L.num_col_x[1] = L.num_col_x[0] + L.num_field_w + col_gap;
-    L.num_lbl_y[0] = y + card_pad;
-    L.num_field_y[0] = L.num_lbl_y[0] + thSmall + lbl_gap;
-    L.num_lbl_y[1] = L.num_field_y[0] + L.field_h + row_gap;
-    L.num_field_y[1] = L.num_lbl_y[1] + thSmall + lbl_gap;
-    L.sec1_card_h = L.num_field_y[1] + L.field_h + card_pad - L.sec1_card_y;
+    L.num_field_w = Max2(S(60), MeasureText(hdc, g_font_base, L"100") + S(28));
+    L.num_field_w = Min2(L.num_field_w, S(74));
+    L.num_cell_w = (L.content_w - form_pad_x * 2 - form_col_gap) / 2;
+    L.num_row_h = form_row_h;
+    L.num_col_x[0] = L.content_x + form_pad_x;
+    L.num_col_x[1] = L.num_col_x[0] + L.num_cell_w + form_col_gap;
+    L.num_field_x[0] = L.num_col_x[0] + L.num_cell_w - L.num_field_w;
+    L.num_field_x[1] = L.num_col_x[1] + L.num_cell_w - L.num_field_w;
+    L.num_lbl_y[0] = L.sec1_card_y + form_pad_y;
+    L.num_lbl_y[1] = L.num_lbl_y[0] + form_row_h + form_row_gap;
+    for (int r = 0; r < 2; ++r)
+        L.num_field_y[r] = L.num_lbl_y[r] + (form_row_h - L.field_h) / 2;
+    L.sec1_card_h = L.num_lbl_y[1] + form_row_h + form_pad_y - L.sec1_card_y;
     y = L.sec1_card_y + L.sec1_card_h + sec_gap;
 
     // ---- 外观页：电量配色 ----
@@ -1134,9 +1820,13 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.ref_sub_y = ry + thSection + S(2);
     ry = L.ref_sub_y + thSmall + S(8);
     L.ref_card_y = ry;
-    L.ref_field_w = (L.content_w - card_pad * 2 - col_gap) / 2;
-    L.ref_x[0] = L.content_x + card_pad;
-    L.ref_x[1] = L.ref_x[0] + L.ref_field_w + col_gap;
+    L.ref_field_w = Max2(S(64), MeasureText(hdc, g_font_base, L"86400") + S(28));
+    L.ref_cell_w = (L.content_w - form_pad_x * 2 - form_col_gap) / 2;
+    L.ref_row_h = form_row_h;
+    L.ref_x[0] = L.content_x + form_pad_x;
+    L.ref_x[1] = L.ref_x[0] + L.ref_cell_w + form_col_gap;
+    L.ref_field_x[0] = L.ref_x[0] + L.ref_cell_w - L.ref_field_w;
+    L.ref_field_x[1] = L.ref_x[1] + L.ref_cell_w - L.ref_field_w;
     int max_rows = 1;
     for (int d = 0; d < kDeviceCount; ++d)
     {
@@ -1146,14 +1836,12 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
                 ++n;
         max_rows = Max2(max_rows, (n + 1) / 2);
     }
-    const int ref_row_gap = S(compact ? 8 : 10);
-    const int ref_row_h = thSmall + lbl_gap + L.field_h;
     for (int r = 0; r < max_rows; ++r)
     {
-        L.ref_lbl_y[r] = ry + card_pad + r * (ref_row_h + ref_row_gap);
-        L.ref_field_y[r] = L.ref_lbl_y[r] + thSmall + lbl_gap;
+        L.ref_lbl_y[r] = ry + form_pad_y + r * (form_row_h + form_row_gap);
+        L.ref_field_y[r] = L.ref_lbl_y[r] + (form_row_h - L.field_h) / 2;
     }
-    L.ref_card_h = L.ref_lbl_y[max_rows - 1] + ref_row_h + card_pad - ry;
+    L.ref_card_h = L.ref_lbl_y[max_rows - 1] + form_row_h + form_pad_y - ry;
     // 说明卡片（按最大行数计算占位，实际按当前设备行数动态定位）
     L.ref_callout_pad = S(compact ? 10 : 12);
     L.ref_callout_icon = S(22);
@@ -1224,23 +1912,22 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.bottom_h = L.field_h + S(compact ? 16 : 20);
     L.g_field_h = L.field_h;
     L.g_field_y = L.bottom_y + (L.bottom_h - L.field_h) / 2;
-    L.g_cap_x = L.bottom_x + L.bottom_pad;
-    L.g_cap_w = g_cap_w;
     L.g_lbl_w = g_lbl_w;
     L.g_ed_w = g_ed_w;
-    // 6 组内容在卡片内左右留白相等、相邻间距相等（把多余宽度均分到 5 个间隙）
-    const int g_field_w = g_lbl_w + S(6) + g_ed_w;
-    const int g_total = g_cap_w + g_field_w * kLayoutFieldsCount + g_tog_w0 + g_tog_w1 + g_tog_w2;
+    // 5 组内容在卡片内左右留白相等、相邻间距相等（把多余宽度均分到 4 个间隙）
+    const int g_total = g_field_w * kLayoutFieldsCount + g_tog_w0 + g_tog_w1 + g_seg_w;
     const int g_inner = L.bottom_w - 2 * L.bottom_pad;
-    int g_gap = (g_inner - g_total) / 5;
+    int g_gap = (g_inner - g_total) / 4;
     if (g_gap < g_gap_min)
         g_gap = g_gap_min;
     L.g_tog_w[0] = g_tog_w0;
     L.g_tog_w[1] = g_tog_w1;
-    L.g_tog_w[2] = g_tog_w2;
     L.g_tog_h = Max2(L.field_h, S(24));
     L.g_tog_y = L.bottom_y + (L.bottom_h - L.g_tog_h) / 2;
-    int gx = L.g_cap_x + g_cap_w + g_gap;
+    L.g_theme_w = g_seg_w;
+    L.g_theme_h = L.field_h;
+    L.g_theme_y = L.bottom_y + (L.bottom_h - L.g_theme_h) / 2;
+    int gx = L.bottom_x + L.bottom_pad;
     for (int i = 0; i < kLayoutFieldsCount; ++i)
     {
         L.g_lbl_x[i] = gx;
@@ -1249,7 +1936,7 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     }
     L.g_tog_x[0] = gx;
     L.g_tog_x[1] = gx + g_tog_w0 + g_gap;
-    L.g_tog_x[2] = gx + g_tog_w0 + g_tog_w1 + 2 * g_gap;
+    L.g_theme_x = L.g_tog_x[1] + g_tog_w1 + g_gap;
 
     // ---- 底部按钮 ----
     L.btn_h = Max2(S(compact ? 32 : 34), thBase + S(16));
@@ -1277,9 +1964,7 @@ void ComputeLayout(HWND hDlg)
     RECT wa{};
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0))
         return;
-    RECT wnd{ 0, 0, g_lay.w, g_lay.h };
-    AdjustWindowRectEx(&wnd, kDlgStyle, FALSE, 0);
-    if (wnd.bottom - wnd.top > wa.bottom - wa.top - S(8))
+    if (g_lay.h > wa.bottom - wa.top - S(8))
         ComputeLayoutPass(hDlg, true);
 }
 
@@ -1295,7 +1980,7 @@ int RefRowsForDev(int dev)
 int RefCardHeightForRows(int rows)
 {
     const int top_pad = g_lay.ref_lbl_y[0] - g_lay.ref_card_y;
-    return g_lay.ref_field_y[rows - 1] + g_lay.field_h + top_pad - g_lay.ref_card_y;
+    return g_lay.ref_lbl_y[rows - 1] + g_lay.ref_row_h + top_pad - g_lay.ref_card_y;
 }
 
 // ---- 背景、卡片、文字绘制 ----
@@ -1368,6 +2053,18 @@ void PaintDialogChrome(HDC dc, int w, int h, int ox, int oy)
                               dw * 0.40f, dh * 0.34f, Gdiplus::Color(42, 255, 255, 255));
             }
         }
+
+    // 顶部液态玻璃标题栏：直接延续整窗极光渐变，只在最上方叠一层很淡的玻璃高光，
+    // 不单独铺一条不透明色带，避免出现和内容割裂的“系统标题栏”。
+    if (L.title_h > 0 && dw > 0.0f && dh > 0.0f)
+    {
+        Gdiplus::RectF th_rc((float)ox, (float)oy, dw, (float)L.title_h);
+        Gdiplus::LinearGradientBrush th_hl(
+            th_rc,
+            g_dark_ui ? Gdiplus::Color(34, 255, 255, 255) : Gdiplus::Color(96, 255, 255, 255),
+            Gdiplus::Color(0, 255, 255, 255), 90.0f);
+        g.FillRectangle(&th_hl, th_rc);
+    }
 
     DrawCard(g, ox + L.left_x, oy + L.left_y, L.left_w, L.left_h, S(16), true);
     DrawCard(g, ox + L.right_x, oy + L.right_y, L.right_w, L.right_h, S(16), true);
@@ -1667,7 +2364,10 @@ void PaintBoardList(HWND hwnd, HDC dc)
             DrawTextIn(dc, g_font_list, kInk, text_x, rc.top, text_w, row_h, label.c_str(),
                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
-        DrawSwitch(dc, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, on);
+        float sw_pos = 0.0f, sw_press = 0.0f;
+        GetSwitchVisual(hwnd, row, on, sw_pos, sw_press);
+        DrawSwitch(dc, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, on,
+                   sw_pos, sw_press);
     }
 }
 
@@ -1700,6 +2400,11 @@ LRESULT CALLBACK BoardListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_MOUSEMOVE:
         {
+            if (g_switch_drag_owner == hwnd && g_switch_drag_slot >= 0)
+            {
+                SwitchPressMove(hwnd, g_switch_drag_slot, GET_X_LPARAM(lp));
+                return 0;
+            }
             int row = BoardRowAt(hwnd, lp);
             if (!BoardAvailable() && row < kBoardCount)
                 row = -1; // 未检测到设备时前三行只是提示，不参与悬停高亮
@@ -1734,9 +2439,9 @@ LRESULT CALLBACK BoardListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SetFocus(hwnd);
             if (row == kBoardCount)
             {
-                // 双击切换开关与设备是否在线无关，始终可以拨动。
-                g_board_dblclick_cycle = !g_board_dblclick_cycle;
-                InvalidateBoardRow(hwnd, row);
+                // 第 4 行双击切换开关与设备是否在线无关，整行可点，也支持拖拽拨动。
+                SwitchPressBegin(hwnd, row, g_board_dblclick_cycle, pt.x);
+                SetCapture(hwnd);
                 return 0;
             }
             if (!BoardAvailable())
@@ -1745,13 +2450,64 @@ LRESULT CALLBACK BoardListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             BoardSwitchRect(hwnd, row, sr);
             if (PtInRect(&sr, pt))
             {
-                // 和以前一样：行内其它位置不切换，只有右侧 Switch 是热区。
-                RunBoardSwitch(row);
-                InvalidateRect(hwnd, nullptr, FALSE);
-                InvalidateRect(hDlg, nullptr, FALSE);
+                // 只有右侧 Switch 是板载切换热区：先捕获，松手时再决定点击/拖拽结果。
+                SwitchPressBegin(hwnd, row, BoardUiSelected() == row, pt.x);
+                SetCapture(hwnd);
             }
             return 0;
         }
+
+    case WM_LBUTTONUP:
+        {
+            if (g_switch_drag_owner == hwnd && g_switch_drag_slot >= 0)
+            {
+                const int row = g_switch_drag_slot;
+                const bool cur = (row == kBoardCount) ? g_board_dblclick_cycle
+                                                      : (BoardUiSelected() == row);
+                bool newOn = cur;
+                const bool changed = SwitchPressEnd(hwnd, row, false, cur, newOn);
+                if (GetCapture() == hwnd)
+                    ReleaseCapture();
+                if (row == kBoardCount)
+                {
+                    if (changed)
+                        g_board_dblclick_cycle = newOn;
+                    InvalidateBoardRow(hwnd, row);
+                }
+                else if (cur)
+                {
+                    // 板载配置互斥，当前生效项不能“拖关”，松开后弹回开启位。
+                    if (!newOn)
+                        SnapSwitchTo(hwnd, row, true);
+                    InvalidateBoardRow(hwnd, row);
+                }
+                else if (changed)
+                {
+                    RunBoardSwitch(row);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    InvalidateRect(hDlg, nullptr, FALSE);
+                }
+                else
+                {
+                    InvalidateBoardRow(hwnd, row);
+                }
+                return 0;
+            }
+            return 0;
+        }
+
+    case WM_CAPTURECHANGED:
+        if ((HWND)lp != hwnd && g_switch_drag_owner == hwnd && g_switch_drag_slot >= 0)
+        {
+            const int row = g_switch_drag_slot;
+            const bool cur = (row == kBoardCount) ? g_board_dblclick_cycle
+                                                  : (BoardUiSelected() == row);
+            bool newOn = cur;
+            SwitchPressEnd(hwnd, row, true, cur, newOn);
+            InvalidateBoardRow(hwnd, row);
+            return 0;
+        }
+        return 0;
 
     case WM_SETFOCUS:
     case WM_KILLFOCUS:
@@ -1809,6 +2565,11 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
     const DlgLayout& L = g_lay;
     // 底色、三张卡片、子卡片与自绘控件铺底共用同一份实现
     PaintDialogChrome(dc, w, h, 0, 0);
+    // 自绘标题栏文字：和整窗背景同为液态玻璃质感，标题文字直接落在极光渐变上。
+    if (L.title_h > 0)
+        DrawTextIn(dc, g_font_section, kInk, L.margin, 0,
+                   L.title_close_x - L.margin - S(8), L.title_h, L"外设电量显示",
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     const int ref_rows_cur = RefRowsForDev(g_cur_dev);
     const int ref_card_h_cur = RefCardHeightForRows(ref_rows_cur);
     const int ref_callout_y_cur = L.ref_card_y + ref_card_h_cur + S(14);
@@ -1853,14 +2614,35 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
         DrawTextIn(dc, g_font_section, kInk2, L.content_x, L.sec1_title_y, L.content_w, S(24),
                    L"阈值与尺寸", DT_LEFT | DT_TOP | DT_SINGLELINE);
 
-        for (int i = 0; i < kNumFieldsCount; ++i)
         {
-            const int col = i % 2, row = i / 2;
-            DrawTextIn(dc, g_font_small, kMuted, L.num_col_x[col], L.num_lbl_y[row],
-                       L.num_field_w, S(20), kNumFields[i].label,
-                       DT_LEFT | DT_TOP | DT_SINGLELINE);
-            DrawFieldBox(dc, L.num_col_x[col], L.num_field_y[row], L.num_field_w, L.field_h,
-                         fieldFocused(IDC_NUM0 + g_cur_dev * kNumFieldsCount + i));
+            // 细分隔线：让两列设置项有轻盈的网格结构，不靠整块色条切割卡片。
+            if (GdiplusToken())
+            {
+                Gdiplus::Graphics g(dc);
+                g.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+                Gdiplus::Pen sep(g_dark_ui ? Gdiplus::Color(26, 255, 255, 255)
+                                           : Gdiplus::Color(24, 15, 23, 42), 1.0f);
+                const int gap_x = L.num_col_x[1] - (L.num_col_x[0] + L.num_cell_w);
+                const int div_x = L.num_col_x[0] + L.num_cell_w + gap_x / 2;
+                const int pad_y = L.num_lbl_y[0] - L.sec1_card_y;
+                g.DrawLine(&sep, div_x, L.sec1_card_y + pad_y,
+                           div_x, L.sec1_card_y + L.sec1_card_h - pad_y);
+                const int gap_y = L.num_lbl_y[1] - (L.num_lbl_y[0] + L.num_row_h);
+                const int div_y = L.num_lbl_y[0] + L.num_row_h + gap_y / 2;
+                const int line_x0 = L.num_col_x[0];
+                const int line_x1 = L.num_col_x[1] + L.num_cell_w;
+                g.DrawLine(&sep, line_x0, div_y, line_x1, div_y);
+            }
+            for (int i = 0; i < kNumFieldsCount; ++i)
+            {
+                const int col = i % 2, row = i / 2;
+                const int lbl_w = L.num_cell_w - L.num_field_w - S(8);
+                DrawTextIn(dc, g_font_base, kInk2, L.num_col_x[col], L.num_lbl_y[row],
+                           lbl_w, L.num_row_h, kNumFields[i].label,
+                           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                DrawFieldBox(dc, L.num_field_x[col], L.num_field_y[row], L.num_field_w, L.field_h,
+                             fieldFocused(IDC_NUM0 + g_cur_dev * kNumFieldsCount + i));
+            }
         }
 
         DrawTextIn(dc, g_font_section, kInk2, L.content_x, L.sec2_title_y, L.content_w, S(24),
@@ -1891,6 +2673,26 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
         DrawTextIn(dc, g_font_small, kMuted, L.content_x, L.ref_sub_y, L.content_w, S(20),
                    L"仅作用于当前设备，单位为秒", DT_LEFT | DT_TOP | DT_SINGLELINE);
 
+        if (GdiplusToken())
+        {
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+            Gdiplus::Pen sep(g_dark_ui ? Gdiplus::Color(26, 255, 255, 255)
+                                       : Gdiplus::Color(24, 15, 23, 42), 1.0f);
+            const int gap_x = L.ref_x[1] - (L.ref_x[0] + L.ref_cell_w);
+            const int div_x = L.ref_x[0] + L.ref_cell_w + gap_x / 2;
+            const int pad_y = L.ref_lbl_y[0] - L.ref_card_y;
+            g.DrawLine(&sep, div_x, L.ref_card_y + pad_y,
+                       div_x, L.ref_card_y + ref_card_h_cur - pad_y);
+            const int gap_y = L.ref_lbl_y[1] - (L.ref_lbl_y[0] + L.ref_row_h);
+            const int line_x0 = L.ref_x[0];
+            const int line_x1 = L.ref_x[1] + L.ref_cell_w;
+            for (int r = 1; r < ref_rows_cur; ++r)
+            {
+                const int div_y = L.ref_lbl_y[r - 1] + L.ref_row_h + gap_y / 2;
+                g.DrawLine(&sep, line_x0, div_y, line_x1, div_y);
+            }
+        }
         for (int i = 0; i < kRefFieldsCount; ++i)
         {
             if (kRefFields[i].dev != g_cur_dev)
@@ -1900,11 +2702,12 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
                 if (kRefFields[j].dev == g_cur_dev)
                     ++idx;
             const int col = idx % 2, row = idx / 2;
-            std::wstring label = std::wstring(kRefFields[i].label) + L"（秒）";
-            DrawTextIn(dc, g_font_small, kMuted, L.ref_x[col], L.ref_lbl_y[row],
-                       L.ref_field_w, S(20), label.c_str(),
-                       DT_LEFT | DT_TOP | DT_SINGLELINE);
-            DrawFieldBox(dc, L.ref_x[col], L.ref_field_y[row], L.ref_field_w, L.field_h,
+            const int lbl_w = L.ref_cell_w - L.ref_field_w - S(8);
+            // 单位已写在上方副标题里，行标签不再重复“（秒）”，版面更干净。
+            DrawTextIn(dc, g_font_base, kInk2, L.ref_x[col], L.ref_lbl_y[row],
+                       lbl_w, L.ref_row_h, kRefFields[i].label,
+                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            DrawFieldBox(dc, L.ref_field_x[col], L.ref_field_y[row], L.ref_field_w, L.field_h,
                          fieldFocused(IDC_REF0 + i));
         }
 
@@ -1946,8 +2749,6 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
     }
 
     // 底部全局布局
-    DrawTextIn(dc, g_font_section, kInk, L.g_cap_x, L.bottom_y, L.g_cap_w, L.bottom_h,
-               L"全局布局", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     for (int i = 0; i < kLayoutFieldsCount; ++i)
     {
         DrawTextIn(dc, g_font_base, kInk2, L.g_lbl_x[i], L.bottom_y, L.g_lbl_w, L.bottom_h,
@@ -2008,7 +2809,9 @@ void FillAdvancedFields(HWND hDlg, const RefreshConfig& r, const LayoutConfig& l
         SetIntText(GetDlgItem(hDlg, IDC_LAY0 + i), lay.*kLayoutFields[i].member);
     SetToggleState(GetDlgItem(hDlg, IDC_SHOW_SEP), lay.show_sep);
     SetToggleState(GetDlgItem(hDlg, IDC_DBLCLICK_OPEN), lay.dblclick_open);
-    SetToggleState(GetDlgItem(hDlg, IDC_DARK_UI), lay.dark_ui);
+    g_theme_mode = (std::min)((std::max)(lay.theme_mode, 0), 2);
+    if (g_theme_seg)
+        InvalidateRect(g_theme_seg, nullptr, FALSE);
     g_board_dblclick_cycle = lay.k5_dblclick_cycle;
     if (HWND bl = GetDlgItem(hDlg, IDC_BOARDLIST))
         InvalidateRect(bl, nullptr, FALSE);
@@ -2080,14 +2883,13 @@ void RefreshLabelTips(HWND hDlg)
         DelRectTip(hDlg, kTipLayoutBase + i);
 
     const DlgLayout& L = g_lay;
-    const int label_h = S(20);
     if (g_cur_tab == 0)
     {
         for (int i = 0; i < kNumFieldsCount; ++i)
         {
             const int col = i % 2, row = i / 2;
             RECT rc{ L.num_col_x[col], L.num_lbl_y[row],
-                     L.num_col_x[col] + L.num_field_w, L.num_lbl_y[row] + label_h };
+                     L.num_col_x[col] + L.num_cell_w, L.num_lbl_y[row] + L.num_row_h };
             AddRectTip(hDlg, kTipNumBase + i, rc, kNumFields[i].tip);
         }
     }
@@ -2103,7 +2905,7 @@ void RefreshLabelTips(HWND hDlg)
                     ++idx;
             const int col = idx % 2, row = idx / 2;
             RECT rc{ L.ref_x[col], L.ref_lbl_y[row],
-                     L.ref_x[col] + L.ref_field_w, L.ref_lbl_y[row] + label_h };
+                     L.ref_x[col] + L.ref_cell_w, L.ref_lbl_y[row] + L.ref_row_h };
             AddRectTip(hDlg, kTipRefBase + i, rc, kRefFields[i].tip);
         }
     }
@@ -2129,11 +2931,27 @@ std::wstring BoardUiKey()
     return key;
 }
 
+// 外部状态（切换设备 / 重置页签）同步到分段导航：静止时直接吸附，动画中只做边界约束。
+void SyncTabStripState(HWND hDlg)
+{
+    const int n = (g_cur_dev == 4) ? 3 : 2;
+    const int cur = (std::min)((std::max)(g_cur_tab, 0), n - 1);
+    if (g_tab_hover >= n)
+        g_tab_hover = -1;
+    if (!g_tab_lens_active && !g_tab_anim_active && !g_tab_dragging)
+    {
+        g_tab_pill_pos = (float)cur;
+        g_tab_lens_swell = 0.0f;
+    }
+    (void)hDlg;
+}
+
 // 按当前设备 + 当前页签显示/隐藏子控件；所有标签由父窗口按 g_cur_dev / g_cur_tab 绘制。
 void SyncDetailVisible(HWND hDlg)
 {
     if (g_cur_tab == 2 && g_cur_dev != 4)
         g_cur_tab = 0;
+    SyncTabStripState(hDlg);
     const bool appearance = (g_cur_tab == 0);
     const bool refresh = (g_cur_tab == 1);
     const bool board = (g_cur_tab == 2);
@@ -2171,13 +2989,271 @@ void SyncDetailVisible(HWND hDlg)
         g_board_ui_key = BoardUiKey();
         g_board_ui_key_valid = true;
     }
-    show(IDC_TAB_BOARD, g_cur_dev == 4);
     show(IDC_DEV_RESET, appearance);
-    InvalidateRect(GetDlgItem(hDlg, IDC_TAB_APP), nullptr, FALSE);
-    InvalidateRect(GetDlgItem(hDlg, IDC_TAB_REF), nullptr, FALSE);
-    InvalidateRect(GetDlgItem(hDlg, IDC_TAB_BOARD), nullptr, FALSE);
+    if (g_tab_strip)
+        InvalidateRect(g_tab_strip, nullptr, FALSE);
     InvalidateRect(hDlg, nullptr, FALSE);
     RefreshLabelTips(hDlg);
+}
+
+// ---- 分段导航交互：点击 / 拖拽液态透镜 / 键盘箭头 ----
+void StartTabAnimation(HWND strip, float toPos, float toSwell, float swellPeak,
+                       int ms, bool settle, bool overshoot)
+{
+    if (!strip)
+        return;
+    g_tab_anim_active = true;
+    g_tab_anim_from_pos = g_tab_pill_pos;
+    g_tab_anim_to_pos = toPos;
+    g_tab_anim_from_swell = g_tab_lens_swell;
+    g_tab_anim_to_swell = toSwell;
+    g_tab_anim_peak = swellPeak;
+    g_tab_anim_settle = settle;
+    g_tab_anim_overshoot = overshoot;
+    g_tab_anim_ms = ms;
+    g_tab_anim_start = GetTickCount64();
+    g_tab_lens_active = true;
+    SetTimer(GetParent(strip), kTabAnimTimer, 12, nullptr);
+    InvalidateRect(strip, nullptr, FALSE);
+}
+
+void ApplyStripTabSelection(HWND strip, int tab)
+{
+    if (!strip || tab < 0 || tab >= TabVisibleCount())
+        return;
+    if (g_cur_tab == tab)
+        return;
+    g_cur_tab = tab;
+    HWND hDlg = GetParent(strip);
+    // 此时通常已有活动透镜，SyncDetailVisible 不会把透镜位置瞬间重置。
+    g_tab_lens_active = true;
+    SyncDetailVisible(hDlg);
+    if (tab == 2)
+        Plugin::Instance().RequestK5BoardNamesRefresh();
+    InvalidateRect(hDlg, nullptr, FALSE);
+    InvalidateRect(strip, nullptr, FALSE);
+}
+
+void TabStripSlideTo(HWND strip, int target)
+{
+    if (!strip)
+        return;
+    target = (std::min)((std::max)(target, 0), TabVisibleCount() - 1);
+    if (target != g_cur_tab)
+        ApplyStripTabSelection(strip, target);
+    // 滑行过程让透镜鼓起再落下；位置末端略微过冲回弹。
+    StartTabAnimation(strip, (float)target, 0.0f, 1.0f, 320, true, true);
+}
+
+void TabStripFinishDrag(HWND strip, int localX, bool canceled)
+{
+    g_tab_dragging = false;
+    int target = canceled ? g_cur_tab : TabNearestSlotLocal(localX);
+    if (target < 0)
+        target = 0;
+    if (target > TabVisibleCount() - 1)
+        target = TabVisibleCount() - 1;
+    if (target != g_cur_tab)
+    {
+        g_tab_lens_active = true;
+        ApplyStripTabSelection(strip, target);
+    }
+    else
+    {
+        g_tab_lens_active = true;
+    }
+    // 松手后透镜收拢吸附到目标页签。
+    StartTabAnimation(strip, (float)target, 0.0f, 0.0f, 240, true, false);
+}
+
+LRESULT CALLBACK TabStripWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+        {
+            PAINTSTRUCT ps{};
+            HDC dc = BeginPaint(hwnd, &ps);
+            RECT cr{};
+            GetClientRect(hwnd, &cr);
+            const int w = cr.right - cr.left, h = cr.bottom - cr.top;
+            HDC mem = CreateCompatibleDC(dc);
+            HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            PaintTabStrip(mem, hwnd);
+            BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+    case WM_GETDLGCODE:
+        return DLGC_WANTARROWS;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT)
+        {
+            POINT pt{};
+            GetCursorPos(&pt);
+            ScreenToClient(hwnd, &pt);
+            const bool hand = g_tab_pressed || TabPointInTrackLocal(pt.x, pt.y);
+            SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
+        break;
+    case WM_MOUSEMOVE:
+        {
+            const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            g_tab_pointer_x = (float)x;
+            if (g_tab_pressed)
+            {
+                if (!g_tab_moved && std::abs(x - g_tab_down_x) >= S(4))
+                {
+                    g_tab_moved = true;
+                    g_tab_dragging = true;
+                    g_tab_lens_active = true;
+                    g_tab_anim_active = false;
+                    KillTimer(GetParent(hwnd), kTabAnimTimer);
+                    g_tab_pill_pos = TabDragPosLocal(x);
+                    g_tab_lens_swell = 1.0f;
+                    g_tab_hover = -1;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                else if (g_tab_dragging)
+                {
+                    g_tab_pill_pos = TabDragPosLocal(x);
+                    g_tab_lens_swell = 1.0f;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
+            }
+            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+            int hv = -1;
+            if (TabPointInTrackLocal(x, y))
+                hv = TabNearestSlotLocal(x);
+            if (hv != g_tab_hover)
+            {
+                g_tab_hover = hv;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+    case WM_MOUSELEAVE:
+        if (!g_tab_pressed && g_tab_hover != -1)
+        {
+            g_tab_hover = -1;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONDOWN:
+        {
+            const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            if (!TabPointInTrackLocal(x, y))
+                return 0;
+            SetFocus(hwnd);
+            g_tab_keyboard_focus = false;
+            SetCapture(hwnd);
+            g_tab_pressed = true;
+            g_tab_moved = false;
+            g_tab_dragging = false;
+            g_tab_down_x = x;
+            g_tab_down_y = y;
+            g_tab_down_slot = TabNearestSlotLocal(x);
+            g_tab_pointer_x = (float)x;
+            if (g_tab_down_slot == g_cur_tab)
+            {
+                // 按在当前页签上：透镜原地鼓起，可直接开始拖拽。
+                if (g_tab_anim_active)
+                    KillTimer(GetParent(hwnd), kTabAnimTimer);
+                g_tab_anim_active = false;
+                g_tab_lens_active = true;
+                g_tab_pill_pos = (float)g_cur_tab;
+                g_tab_lens_swell = 0.0f;
+                StartTabAnimation(hwnd, (float)g_cur_tab, 1.0f, 0.0f, 130, false, false);
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+    case WM_LBUTTONUP:
+        {
+            if (!g_tab_pressed)
+                return 0;
+            const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            const bool was_dragging = g_tab_dragging;
+            g_tab_pressed = false;
+            g_tab_dragging = false;
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            if (was_dragging)
+            {
+                TabStripFinishDrag(hwnd, x, false);
+                return 0;
+            }
+            // 没有拖动：点击切换到指针所在页签；点在当前页签则收回透镜。
+            int target = TabNearestSlotLocal(x);
+            if (target != g_cur_tab)
+            {
+                TabStripSlideTo(hwnd, target);
+            }
+            else
+            {
+                g_tab_lens_active = true;
+                StartTabAnimation(hwnd, (float)g_cur_tab, 0.0f, 0.0f, 150, true, false);
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+    case WM_CAPTURECHANGED:
+        if ((HWND)lp != hwnd && (g_tab_pressed || g_tab_dragging))
+        {
+            const bool was_dragging = g_tab_dragging;
+            g_tab_pressed = false;
+            g_tab_dragging = false;
+            if (was_dragging)
+                TabStripFinishDrag(hwnd, (int)g_tab_pointer_x, true);
+            else if (g_tab_lens_active)
+                StartTabAnimation(hwnd, (float)(std::min)((std::max)(g_cur_tab, 0),
+                                                          TabVisibleCount() - 1),
+                                  0.0f, 0.0f, 150, true, false);
+            else
+                InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_KEYDOWN:
+        {
+            const int n = TabVisibleCount();
+            int next = g_cur_tab;
+            if (wp == VK_LEFT || wp == VK_UP)
+                next = (g_cur_tab - 1 + n) % n;
+            else if (wp == VK_RIGHT || wp == VK_DOWN)
+                next = (g_cur_tab + 1) % n;
+            else if (wp == VK_HOME)
+                next = 0;
+            else if (wp == VK_END)
+                next = n - 1;
+            else
+                break;
+            g_tab_keyboard_focus = true;
+            if (next != g_cur_tab)
+            {
+                g_tab_lens_active = true;
+                TabStripSlideTo(hwnd, next);
+            }
+            return 0;
+        }
+    case WM_DESTROY:
+        if (g_tab_strip == hwnd)
+            g_tab_strip = nullptr;
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 void WarnField(HWND hDlg, HWND edit, const std::wstring& msg)
@@ -2262,7 +3338,7 @@ bool ReadAdvancedFields(HWND hDlg)
             return false;
     lay.show_sep = GetToggle(hDlg, IDC_SHOW_SEP);
     lay.dblclick_open = GetToggle(hDlg, IDC_DBLCLICK_OPEN);
-    lay.dark_ui = GetToggle(hDlg, IDC_DARK_UI);
+    lay.theme_mode = (std::min)((std::max)(g_theme_mode, 0), 2);
     lay.k5_dblclick_cycle = g_board_dblclick_cycle;
 
     DeviceStyle styles[kDeviceCount];
@@ -2370,6 +3446,247 @@ void SelectDevice(HWND hDlg, int dev)
     RefreshDeviceList(hDlg);
 }
 
+void ReleaseRenameBackdrop()
+{
+    if (g_rename_bg_dc)
+    {
+        if (g_rename_bg_old)
+            SelectObject(g_rename_bg_dc, g_rename_bg_old);
+        g_rename_bg_old = nullptr;
+        DeleteDC(g_rename_bg_dc);
+        g_rename_bg_dc = nullptr;
+    }
+    if (g_rename_bg_bmp)
+    {
+        DeleteObject(g_rename_bg_bmp);
+        g_rename_bg_bmp = nullptr;
+    }
+}
+
+// 点击改名 EDIT 的 x 坐标对应到最近的字符边界，用于在全选状态下点击后正确放置光标。
+int RenameEditHitIndex(HWND hwnd, int click_x)
+{
+    wchar_t buf[256]{};
+    const int len = GetWindowTextW(hwnd, buf, (int)(sizeof(buf) / sizeof(buf[0])));
+    if (len <= 0)
+        return 0;
+    HDC dc = GetDC(hwnd);
+    HFONT font = (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0);
+    HGDIOBJ old_font = font ? SelectObject(dc, font) : nullptr;
+    POINT org{ 0, 0 };
+    if (SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)0, (LPARAM)&org) == -1)
+    {
+        org.x = 0;
+        org.y = 0;
+    }
+    int best = 0;
+    int best_dist = INT_MAX;
+    SIZE sz{};
+    for (int i = 0; i <= len; ++i)
+    {
+        int px = org.x;
+        if (i > 0)
+        {
+            GetTextExtentPoint32W(dc, buf, i, &sz);
+            px += sz.cx;
+        }
+        const int d = std::abs(px - click_x);
+        if (d < best_dist)
+        {
+            best_dist = d;
+            best = i;
+        }
+    }
+    if (old_font)
+        SelectObject(dc, old_font);
+    ReleaseDC(hwnd, dc);
+    return best;
+}
+
+// 改名 EDIT 的自绘：标准 EDIT 会用系统白底把整个矩形盖住；这里不改输入逻辑，
+// 只接管绘制——先铺上与父窗口完全一致的玻璃卡片底图，再自己画文字、选区高亮，
+// 光标与键盘/IME/拖选仍由原生 EDIT 处理。
+LRESULT CALLBACK RenameEditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        {
+            DWORD before0 = 0, before1 = 0;
+            SendMessageW(hwnd, EM_GETSEL, (WPARAM)&before0, (LPARAM)&before1);
+            LRESULT r = g_origRenameEditProc
+                            ? CallWindowProcW(g_origRenameEditProc, hwnd, msg, wp, lp)
+                            : DefWindowProcW(hwnd, msg, wp, lp);
+            DWORD after0 = 0, after1 = 0;
+            SendMessageW(hwnd, EM_GETSEL, (WPARAM)&after0, (LPARAM)&after1);
+            const int len = GetWindowTextLengthW(hwnd);
+            // 默认是全选；点一下应落光标。如果原生 EDIT 没有改变选区（自绘窗口下会这样），
+            // 就按点击位置手动收起选区并放置光标。
+            if (msg == WM_LBUTTONDOWN && len > 0 &&
+                before0 == 0 && before1 == (DWORD)len &&
+                after0 == before0 && after1 == before1)
+            {
+                const int idx = RenameEditHitIndex(hwnd, GET_X_LPARAM(lp));
+                SendMessageW(hwnd, EM_SETSEL, (WPARAM)idx, (LPARAM)idx);
+            }
+            SetFocus(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return r;
+        }
+    case WM_LBUTTONUP:
+    case WM_MOUSEMOVE:
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+    case WM_CHAR:
+    case WM_SETTEXT:
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+    case WM_CUT:
+    case WM_COPY:
+    case WM_PASTE:
+    case WM_CLEAR:
+    case WM_UNDO:
+    case EM_SETSEL:
+        {
+            const LRESULT r = g_origRenameEditProc
+                                  ? CallWindowProcW(g_origRenameEditProc, hwnd, msg, wp, lp)
+                                  : DefWindowProcW(hwnd, msg, wp, lp);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return r;
+        }
+    case WM_PAINT:
+        {
+            PAINTSTRUCT ps{};
+            HDC dc = BeginPaint(hwnd, &ps);
+            const bool has_caret = (GetFocus() == hwnd);
+            if (has_caret)
+                HideCaret(hwnd);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            const int w = rc.right - rc.left;
+            const int h = rc.bottom - rc.top;
+            if (w > 0 && h > 0)
+            {
+                HDC mem = CreateCompatibleDC(dc);
+                HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+                HGDIOBJ old_bmp = SelectObject(mem, bmp);
+                if (g_rename_bg_dc && g_rename_bg_bmp)
+                {
+                    BitBlt(mem, 0, 0, w, h, g_rename_bg_dc, 0, 0, SRCCOPY);
+                }
+                else
+                {
+                    RECT all{ 0, 0, w, h };
+                    FillRect(mem, &all, (HBRUSH)GetStockObject(BLACK_BRUSH));
+                }
+
+                HFONT font = (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0);
+                HGDIOBJ old_font = font ? SelectObject(mem, font) : nullptr;
+                SetBkMode(mem, TRANSPARENT);
+
+                wchar_t buf[256]{};
+                const int len = GetWindowTextW(hwnd, buf, (int)(sizeof(buf) / sizeof(buf[0])));
+                DWORD sel0 = 0, sel1 = 0;
+                SendMessageW(hwnd, EM_GETSEL, (WPARAM)&sel0, (LPARAM)&sel1);
+                if (sel0 > (DWORD)len)
+                    sel0 = (DWORD)len;
+                if (sel1 > (DWORD)len)
+                    sel1 = (DWORD)len;
+                if (sel1 < sel0)
+                    sel1 = sel0;
+
+                // EM_POSFROMCHAR 返回原生 EDIT 为第 0 个字排出的位置（含横向滚动偏移），
+                // 自绘文字和系统光标保持同一基线。
+                POINT org{ 0, 0 };
+                if (len > 0)
+                {
+                    if (SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)0, (LPARAM)&org) == -1)
+                    {
+                        org.x = 0;
+                        org.y = 0;
+                    }
+                }
+
+                SetTextColor(mem, kInk);
+                if (len > 0)
+                    TextOutW(mem, org.x, org.y, buf, len);
+
+                if (sel1 > sel0)
+                {
+                    SIZE sz0{}, sz1{};
+                    TEXTMETRICW tm{};
+                    GetTextMetricsW(mem, &tm);
+                    GetTextExtentPoint32W(mem, buf, (int)sel0, &sz0);
+                    GetTextExtentPoint32W(mem, buf, (int)sel1, &sz1);
+                    RECT sr{ org.x + sz0.cx, org.y, org.x + sz1.cx, org.y + tm.tmHeight };
+                    if (sr.right > sr.left)
+                    {
+                        HBRUSH sb = CreateSolidBrush(g_dark_ui ? RGB(58, 122, 246) : RGB(52, 120, 246));
+                        FillRect(mem, &sr, sb);
+                        DeleteObject(sb);
+                        const int saved = SaveDC(mem);
+                        IntersectClipRect(mem, sr.left, sr.top, sr.right, sr.bottom);
+                        SetTextColor(mem, RGB(255, 255, 255));
+                        TextOutW(mem, org.x, org.y, buf, len);
+                        RestoreDC(mem, saved);
+                    }
+                }
+
+                if (old_font)
+                    SelectObject(mem, old_font);
+                BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+                SelectObject(mem, old_bmp);
+                DeleteObject(bmp);
+                DeleteDC(mem);
+            }
+            EndPaint(hwnd, &ps);
+            if (has_caret)
+                ShowCaret(hwnd);
+            return 0;
+        }
+    }
+    return g_origRenameEditProc ? CallWindowProcW(g_origRenameEditProc, hwnd, msg, wp, lp)
+                                : DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void InvalidateFieldFocusArea(HWND hDlg, HWND edit)
+{
+    if (!hDlg || !edit || !IsWindow(edit))
+        return;
+    RECT rc{};
+    if (!GetWindowRect(edit, &rc))
+        return;
+    MapWindowPoints(nullptr, hDlg, reinterpret_cast<POINT*>(&rc), 2);
+    // EDIT 比胶囊外框内缩 5px，再向外扩 7px，覆盖聚焦蓝边/柔光，不牵动整窗重绘。
+    InflateRect(&rc, S(7), S(7));
+    InvalidateRect(hDlg, &rc, FALSE);
+}
+
+// 改名进入/退出时同时涉及隐藏按钮、显示/销毁 EDIT、切换父窗口标题绘制和焦点变化；
+// 这些操作若分散刷新，会先露出旧按钮或空白 EDIT 再补画，看起来就是“闪一下”。
+// 用 LockWindowUpdate 把整段切换期间的绘制收进离屏缓冲，结束前强制同步重绘所有子窗口，
+// 解锁时一次性贴到屏幕，状态切换就是单帧原子更新。
+struct DialogRedrawLock
+{
+    HWND hwnd = nullptr;
+    explicit DialogRedrawLock(HWND h) : hwnd(h)
+    {
+        if (hwnd)
+            LockWindowUpdate(hwnd);
+    }
+    ~DialogRedrawLock()
+    {
+        if (!hwnd)
+            return;
+        RedrawWindow(hwnd, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        LockWindowUpdate(nullptr);
+    }
+};
+
 void SetRenameChrome(HWND hDlg, bool on)
 {
     ShowWindow(GetDlgItem(hDlg, IDC_RENAME), on ? SW_HIDE : SW_SHOWNA);
@@ -2378,13 +3695,14 @@ void SetRenameChrome(HWND hDlg, bool on)
     InvalidateRect(GetDlgItem(hDlg, IDC_RENAME), nullptr, FALSE);
     InvalidateRect(GetDlgItem(hDlg, IDC_RENAME_OK), nullptr, FALSE);
     InvalidateRect(GetDlgItem(hDlg, IDC_RENAME_CANCEL), nullptr, FALSE);
-    InvalidateRect(hDlg, nullptr, TRUE);
+    InvalidateRect(hDlg, nullptr, FALSE);
 }
 
 void EndRename(HWND hDlg, bool keep)
 {
     if (!g_name_edit)
         return;
+    DialogRedrawLock redraw_lock(hDlg);
     HWND e = g_name_edit;
     const int dev = g_rename_dev;
     g_name_edit = nullptr;
@@ -2406,6 +3724,8 @@ void EndRename(HWND hDlg, bool keep)
             g_dlg_names[dev] = v;
     }
     DestroyWindow(e);
+    g_origRenameEditProc = nullptr;
+    ReleaseRenameBackdrop();
     SetRenameChrome(hDlg, false);
 
     HWND hList = GetDlgItem(hDlg, IDC_DEVLIST);
@@ -2416,7 +3736,7 @@ void EndRename(HWND hDlg, bool keep)
     }
     if (HWND bl = GetDlgItem(hDlg, IDC_BOARDLIST))
         InvalidateRect(bl, nullptr, FALSE); // 名称联动：板载页的开关文案跟着改
-    InvalidateRect(hDlg, nullptr, TRUE);
+    InvalidateRect(hDlg, nullptr, FALSE);
 }
 
 void BeginRename(HWND hDlg)
@@ -2426,9 +3746,10 @@ void BeginRename(HWND hDlg)
     if (g_cur_dev < 0 || g_cur_dev >= kDeviceCount)
         return;
 
+    DialogRedrawLock redraw_lock(hDlg);
     g_rename_dev = g_cur_dev;
     g_name_edit = CreateWindowExW(0, L"EDIT", g_dlg_names[g_cur_dev].c_str(),
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                  WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL,
                                   g_lay.name_edit_x, g_lay.name_edit_y,
                                   g_lay.name_edit_w, g_lay.name_edit_h, hDlg,
                                   (HMENU)(UINT_PTR)IDC_DEVNAME, GetModuleHandleW(nullptr), nullptr);
@@ -2442,11 +3763,48 @@ void BeginRename(HWND hDlg)
     SendMessageW(g_name_edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
                  MAKELPARAM(0, 0));
     SendMessageW(g_name_edit, EM_SETLIMITTEXT, (WPARAM)kDevNameMax, 0);
+
+    // 先按“正在改名”的状态把父窗口完整画到离屏位图，截取标题区域作为 EDIT 的透明底图。
+    // 这样 EDIT 里不再出现系统白底，露出的就是和周围连续的玻璃卡片。
+    ReleaseRenameBackdrop();
+    {
+        RECT drc{};
+        GetClientRect(hDlg, &drc);
+        const int dw = drc.right - drc.left;
+        const int dh = drc.bottom - drc.top;
+        const int ew = g_lay.name_edit_w;
+        const int eh = g_lay.name_edit_h;
+        if (dw > 0 && dh > 0 && ew > 0 && eh > 0)
+        {
+            HDC screen = GetDC(hDlg);
+            HDC full = CreateCompatibleDC(screen);
+            HBITMAP full_bmp = CreateCompatibleBitmap(screen, dw, dh);
+            HGDIOBJ full_old = SelectObject(full, full_bmp);
+            PaintAll(hDlg, full, dw, dh);
+
+            HDC bg = CreateCompatibleDC(screen);
+            HBITMAP bg_bmp = CreateCompatibleBitmap(screen, ew, eh);
+            HGDIOBJ bg_old = SelectObject(bg, bg_bmp);
+            BitBlt(bg, 0, 0, ew, eh, full, g_lay.name_edit_x, g_lay.name_edit_y, SRCCOPY);
+
+            SelectObject(full, full_old);
+            DeleteObject(full_bmp);
+            DeleteDC(full);
+            ReleaseDC(hDlg, screen);
+            g_rename_bg_dc = bg;
+            g_rename_bg_bmp = bg_bmp;
+            g_rename_bg_old = bg_old;
+        }
+    }
+
+    g_origRenameEditProc = (WNDPROC)SetWindowLongPtrW(g_name_edit, GWLP_WNDPROC,
+                                                      (LONG_PTR)RenameEditProc);
     SendMessageW(g_name_edit, EM_SETSEL, 0, -1);
+    ShowWindow(g_name_edit, SW_SHOW);
 
     SetRenameChrome(hDlg, true);
     SetFocus(g_name_edit);
-    InvalidateRect(hDlg, nullptr, TRUE);
+    InvalidateRect(g_name_edit, nullptr, FALSE);
 }
 
 // ---- 按钮悬停子类化 / 颜色选择 ----
@@ -2468,6 +3826,25 @@ void PickChipColor(HWND hDlg, int idx)
     }
 }
 
+bool IsToggleId(UINT id);
+
+// 自绘开关按钮右侧的开关热区（与 WM_DRAWITEM 中的 sx/sh 保持一致）。
+bool ToggleSwitchHit(HWND hwnd, LPARAM lp, int* out_x)
+{
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    const int sw = S(36), sh = S(20);
+    const int sx = cr.right - sw;
+    const int sy = cr.top + ((cr.bottom - cr.top) - sh) / 2;
+    RECT sr{ sx, sy, sx + sw, sy + sh };
+    POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+    if (out_x)
+        *out_x = pt.x;
+    return PtInRect(&sr, pt) != 0;
+}
+
+void ToggleOwnerButton(HWND hwnd);
+
 LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
@@ -2481,13 +3858,56 @@ LRESULT CALLBACK BtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         // 否则上一只开关的蓝色焦点圈会留在原地，看起来像残留选中态。
         InvalidateRect(hwnd, nullptr, FALSE);
         break;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        if (IsToggleId((UINT)GetDlgCtrlID(hwnd)))
+        {
+            int x = 0;
+            if (ToggleSwitchHit(hwnd, lp, &x))
+            {
+                SetFocus(hwnd);
+                SetCapture(hwnd);
+                SwitchPressBegin(hwnd, -1, ToggleState(hwnd), x);
+                return 0;
+            }
+        }
+        break;
     case WM_MOUSEMOVE:
+        if (g_switch_drag_owner == hwnd && g_switch_drag_slot == -1)
+        {
+            SwitchPressMove(hwnd, -1, GET_X_LPARAM(lp));
+            return 0;
+        }
         if (g_hover_btn != hwnd)
         {
             g_hover_btn = hwnd;
             InvalidateRect(hwnd, nullptr, FALSE);
             TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tme);
+        }
+        break;
+    case WM_LBUTTONUP:
+        if (g_switch_drag_owner == hwnd && g_switch_drag_slot == -1)
+        {
+            const bool cur = ToggleState(hwnd);
+            bool newOn = cur;
+            const bool changed = SwitchPressEnd(hwnd, -1, false, cur, newOn);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            if (changed)
+                ToggleOwnerButton(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        break;
+    case WM_CAPTURECHANGED:
+        if ((HWND)lp != hwnd && g_switch_drag_owner == hwnd && g_switch_drag_slot == -1)
+        {
+            const bool cur = ToggleState(hwnd);
+            bool newOn = cur;
+            SwitchPressEnd(hwnd, -1, true, cur, newOn);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
         }
         break;
     case WM_MOUSELEAVE:
@@ -2505,19 +3925,13 @@ void ApplyUiTheme(HWND hDlg, bool refreshFrame = true);
 
 bool IsToggleId(UINT id)
 {
-    return id == IDC_SHOW_SEP || id == IDC_DBLCLICK_OPEN || id == IDC_DARK_UI ||
+    return id == IDC_SHOW_SEP || id == IDC_DBLCLICK_OPEN ||
            (id >= IDC_SHOWPCT0 && id < IDC_SHOWPCT0 + (UINT)kDeviceCount);
 }
 
 void ToggleOwnerButton(HWND hwnd)
 {
     SetToggleState(hwnd, !ToggleState(hwnd));
-    if (GetDlgCtrlID(hwnd) == IDC_DARK_UI)
-    {
-        // 深浅色开关即时预览：只改当前对话框主题，点「应用/确定」才写入配置，取消则丢弃。
-        g_dark_ui = ToggleState(hwnd);
-        ApplyUiTheme(GetParent(hwnd));
-    }
 }
 
 void ClearApplyFeedback(HWND hDlg)
@@ -2647,8 +4061,11 @@ void PaintDeviceList(HWND hwnd, HDC dc)
         DrawTextIn(dc, g_font_list, kInk, text_x, rc.top, text_w, row_h,
                    g_dlg_names[dev].c_str(),
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        DrawSwitch(dc, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top,
-                   self->DlgShowFor(dev));
+        const bool sw_on = self->DlgShowFor(dev);
+        float sw_pos = 0.0f, sw_press = 0.0f;
+        GetSwitchVisual(hwnd, row, sw_on, sw_pos, sw_press);
+        DrawSwitch(dc, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, sw_on,
+                   sw_pos, sw_press);
     }
 }
 
@@ -2688,6 +4105,11 @@ LRESULT CALLBACK DeviceListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_MOUSEMOVE:
         {
+            if (g_switch_drag_owner == hwnd && g_switch_drag_slot >= 0)
+            {
+                SwitchPressMove(hwnd, g_switch_drag_slot, GET_X_LPARAM(lp));
+                return 0;
+            }
             const int row = DeviceRowAt(hwnd, lp);
             if (row != g_hover_row)
             {
@@ -2725,16 +4147,51 @@ LRESULT CALLBACK DeviceListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DeviceListSwitchRect(hwnd, row, sr);
             if (PtInRect(&sr, pt))
             {
-                self->DlgToggle(dev);
-                InvalidateDeviceRow(hwnd, row);
-                InvalidateDeviceHint(hwnd);
+                // 开关热区：先捕获鼠标，松手时根据是否拖动决定点击切换或拖到新状态。
+                SwitchPressBegin(hwnd, row, self->DlgShowFor(dev), pt.x);
+                SetCapture(hwnd);
+                return 0;
             }
-            else
+            SelectDevice(hDlg, dev);
+            return 0;
+        }
+
+    case WM_LBUTTONUP:
+        {
+            if (g_switch_drag_owner == hwnd && g_switch_drag_slot >= 0)
             {
-                SelectDevice(hDlg, dev);
+                const int row = g_switch_drag_slot;
+                Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+                const int dev = self ? self->DlgOrderAt(row) : -1;
+                const bool cur = (self && dev >= 0 && dev < kDeviceCount) ? self->DlgShowFor(dev) : false;
+                bool newOn = cur;
+                const bool changed = SwitchPressEnd(hwnd, row, false, cur, newOn);
+                if (GetCapture() == hwnd)
+                    ReleaseCapture();
+                if (changed && self && dev >= 0 && dev < kDeviceCount)
+                {
+                    self->DlgToggle(dev);
+                    InvalidateDeviceHint(hwnd);
+                }
+                InvalidateDeviceRow(hwnd, row);
+                return 0;
             }
             return 0;
         }
+
+    case WM_CAPTURECHANGED:
+        if ((HWND)lp != hwnd && g_switch_drag_owner == hwnd && g_switch_drag_slot >= 0)
+        {
+            const int row = g_switch_drag_slot;
+            Plugin* self = (Plugin*)GetWindowLongPtrW(hDlg, GWLP_USERDATA);
+            const int dev = self ? self->DlgOrderAt(row) : -1;
+            const bool cur = (self && dev >= 0 && dev < kDeviceCount) ? self->DlgShowFor(dev) : false;
+            bool newOn = cur;
+            SwitchPressEnd(hwnd, row, true, cur, newOn);
+            InvalidateDeviceRow(hwnd, row);
+            return 0;
+        }
+        return 0;
 
     case WM_LBUTTONDBLCLK:
         {
@@ -2750,11 +4207,9 @@ LRESULT CALLBACK DeviceListProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SetFocus(hwnd);
             if (PtInRect(&sr, pt))
             {
-                // 快速连点的第二下系统会发 WM_LBUTTONDBLCLK；它也是一次独立点击，
-                // 必须立即再次切换，不能丢掉。
-                self->DlgToggle(self->DlgOrderAt(row));
-                InvalidateDeviceRow(hwnd, row);
-                InvalidateDeviceHint(hwnd);
+                // 双击的第二下同样走按下/松手模型：按下捕获，松手切换一次。
+                SwitchPressBegin(hwnd, row, self->DlgShowFor(self->DlgOrderAt(row)), pt.x);
+                SetCapture(hwnd);
                 return 0;
             }
             SelectDevice(hDlg, self->DlgOrderAt(row));
@@ -2810,13 +4265,6 @@ HBRUSH WhiteBrush()
     return g_dark_ui ? dark : light;
 }
 
-HBRUSH FieldBgBrush()
-{
-    static HBRUSH light = CreateSolidBrush(RGB(245, 249, 255));
-    static HBRUSH dark = CreateSolidBrush(RGB(18, 26, 44));
-    return g_dark_ui ? dark : light;
-}
-
 // 主题切换过渡遮罩：用切换前整窗（含子控件）的屏幕快照盖住客户区，
 // 等新主题的所有控件同步重绘完成后再一次性撤掉，避免逐个子控件重绘时出现闪跳。
 HBITMAP g_theme_snap = nullptr;
@@ -2860,12 +4308,9 @@ void ApplyDwmTheme(HWND hDlg)
             pDSA(hDlg, 33, &pref, sizeof(pref));
             BOOL dark = g_dark_ui ? TRUE : FALSE;
             pDSA(hDlg, 20, &dark, sizeof(dark));
-            COLORREF caption = g_dark_ui ? RGB(12, 18, 34) : RGB(238, 245, 255);
-            COLORREF captionText = kInk;
-            COLORREF borderColor = g_dark_ui ? RGB(46, 60, 90) : RGB(226, 232, 240);
-            pDSA(hDlg, 35, &caption, sizeof(caption));
-            pDSA(hDlg, 36, &captionText, sizeof(captionText));
-            pDSA(hDlg, 34, &borderColor, sizeof(borderColor));
+            // 圆角由 DWM 处理；无边框窗口不需要额外边框描边，设为 COLOR_NONE 避免顶部/四周出现黑线。
+            constexpr DWORD kDwmColorNone = 0xFFFFFFFE;
+            pDSA(hDlg, 34, &kDwmColorNone, sizeof(kDwmColorNone));
         }
         FreeLibrary(dwm);
     }
@@ -2958,6 +4403,28 @@ void ApplyUiTheme(HWND hDlg, bool refreshFrame)
     g_theme_snap_w = g_theme_snap_h = 0;
 }
 
+// 主题三档切换：即时预览当前对话框，点「应用/确定」才写入配置，取消则丢弃。
+void ApplyDlgThemeMode(HWND hDlg, int mode)
+{
+    mode = (std::min)((std::max)(mode, 0), 2);
+    const bool mode_changed = (g_theme_mode != mode);
+    g_theme_mode = mode;
+    const bool dark = ResolveDarkUi(mode);
+    if (dark != g_dark_ui)
+    {
+        g_dark_ui = dark;
+        ApplyUiTheme(hDlg);
+        return;
+    }
+    if (mode_changed)
+    {
+        if (g_theme_seg)
+            InvalidateRect(g_theme_seg, nullptr, FALSE);
+        if (hDlg)
+            InvalidateRect(hDlg, nullptr, FALSE);
+    }
+}
+
 // 输入框只画在内侧 3px 的圆角里；让整个圆角字段（包括边框）都可点击，
 // 点击标签/卡片空白时则把焦点移走，从而退出输入态并保留已输入的值。
 UINT FieldAtPoint(POINT pt)
@@ -2975,7 +4442,7 @@ UINT FieldAtPoint(POINT pt)
         for (int i = 0; i < kNumFieldsCount; ++i)
         {
             const int col = i % 2, row = i / 2;
-            if (inside(L.num_col_x[col], L.num_field_y[row], L.num_field_w, L.field_h))
+            if (inside(L.num_field_x[col], L.num_field_y[row], L.num_field_w, L.field_h))
                 return IDC_NUM0 + g_cur_dev * kNumFieldsCount + i;
         }
         if (inside(L.noread_field_x, L.noread_field_y, L.noread_field_w, L.noread_field_h))
@@ -2992,7 +4459,7 @@ UINT FieldAtPoint(POINT pt)
                 if (kRefFields[j].dev == g_cur_dev)
                     ++idx;
             const int col = idx % 2, row = idx / 2;
-            if (inside(L.ref_x[col], L.ref_field_y[row], L.ref_field_w, L.field_h))
+            if (inside(L.ref_field_x[col], L.ref_field_y[row], L.ref_field_w, L.field_h))
                 return IDC_REF0 + i;
         }
     }
@@ -3013,11 +4480,7 @@ void ResetAllDefaults(HWND hDlg, Plugin* self)
 
     DeviceStyle styles[kDeviceCount]; // 默认构造即出厂外观
     FillAdvancedFields(hDlg, RefreshConfig{}, LayoutConfig{}, styles, TextConfig{});
-    if (g_dark_ui)
-    {
-        g_dark_ui = false;
-        ApplyUiTheme(hDlg);
-    }
+    ApplyDlgThemeMode(hDlg, 0);
     SyncDetailVisible(hDlg);
     RefreshDeviceList(hDlg);
     InvalidateRect(hDlg, nullptr, FALSE);
@@ -3064,14 +4527,62 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN:
         {
             POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            // 自绘标题栏没有系统非客户区，按下空白/标题文字时主动进入原生窗口拖动循环。
+            if (pt.y >= 0 && pt.y < g_lay.title_h)
+            {
+                POINT sp{};
+                GetCursorPos(&sp);
+                ReleaseCapture();
+                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(sp.x, sp.y));
+                return TRUE;
+            }
             const UINT id = FieldAtPoint(pt);
             HWND target = id ? GetDlgItem(hwnd, id) : hwnd;
+            if (target && target == g_name_edit)
+            {
+                // 改名框上下有几像素空白 padding，点在文字外但仍落在标题字段里时，
+                // 把点击转给 EDIT 并按 x 收起全选、放置光标。
+                POINT cp = pt;
+                MapWindowPoints(hwnd, target, &cp, 1);
+                SetFocus(target);
+                SendMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(cp.x, cp.y));
+                SendMessageW(target, WM_LBUTTONUP, 0, MAKELPARAM(cp.x, cp.y));
+                return TRUE;
+            }
+            if (target && target != hwnd)
+            {
+                // 普通输入框的胶囊边缘有几像素 padding 属于父窗口：把这次点击原样
+                // 转交给内部 EDIT，由原生 EDIT 负责聚焦、按点击位置落光标。
+                // 不再先 SetFocus + 全选，避免“全选高亮闪一下再收起”。
+                POINT cp = pt;
+                MapWindowPoints(hwnd, target, &cp, 1);
+                RECT cr{};
+                GetClientRect(target, &cr);
+                if (cp.x < 0) cp.x = 0;
+                if (cp.y < 0) cp.y = 0;
+                if (cp.x >= cr.right) cp.x = cr.right - 1;
+                if (cp.y >= cr.bottom) cp.y = cr.bottom - 1;
+                SendMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(cp.x, cp.y));
+                SendMessageW(target, WM_LBUTTONUP, 0, MAKELPARAM(cp.x, cp.y));
+                return TRUE;
+            }
             if (target && GetFocus() != target)
                 SetFocus(target);
-            if (target && target != g_name_edit && target != hwnd)
-                SendMessageW(target, EM_SETSEL, 0, -1);
             return TRUE;
         }
+
+    case WM_SETTINGCHANGE:
+        if (g_theme_mode == 0 && lp &&
+            lstrcmpiW(reinterpret_cast<LPCWSTR>(lp), L"ImmersiveColorSet") == 0)
+        {
+            const bool dark = ResolveDarkUi(0);
+            if (dark != g_dark_ui)
+            {
+                g_dark_ui = dark;
+                ApplyUiTheme(hwnd);
+            }
+        }
+        break;
 
     case WM_ERASEBKGND:
         return 1;
@@ -3099,15 +4610,18 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CTLCOLOREDIT:
         {
             HDC hdc = (HDC)wp;
-            HWND e = (HWND)lp;
-            if (e == g_name_edit)
-            {
-                SetTextColor(hdc, kInk);
-                SetBkColor(hdc, g_dark_ui ? RGB(16, 22, 38) : RGB(255, 255, 255));
-                return (LRESULT)WhiteBrush();
-            }
+            HWND edit = (HWND)lp;
             SetTextColor(hdc, kInk);
-            SetBkColor(hdc, kFieldBg);
+            if (edit == g_name_edit)
+            {
+                // 改名框直接叠在标题文字位置，保持透明，由自定义底图接管绘制。
+                SetBkMode(hdc, TRANSPARENT);
+                return (LRESULT)GetStockObject(HOLLOW_BRUSH);
+            }
+            // 普通输入框交给原生 EDIT 完整绘制：实色背景 + 文字 + 原生选区/光标，
+            // 和父窗口 DrawFieldBox 的实色胶囊底色完全一致，不再自绘文字。
+            SetBkMode(hdc, OPAQUE);
+            SetBkColor(hdc, FieldFillColor());
             return (LRESULT)FieldBgBrush();
         }
 
@@ -3129,8 +4643,32 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(hwnd, kRenameBlurTimer);
         KillTimer(hwnd, kApplyFeedbackTimer);
         KillTimer(hwnd, kBoardPollTimer);
+        KillTimer(hwnd, kTabAnimTimer);
+        KillTimer(hwnd, kSwitchAnimTimer);
+        g_switch_anims.clear();
+        g_switch_drag_owner = nullptr;
+        g_switch_drag_slot = -999;
+        g_switch_anim_last = 0;
+        g_tab_anim_active = false;
+        g_tab_lens_active = false;
+        g_tab_dragging = false;
+        g_tab_pressed = false;
+        g_tab_moved = false;
+        g_tab_hover = -1;
+        g_tab_pill_pos = g_tab_lens_swell = g_tab_pointer_x = 0.0f;
+        g_theme_seg = nullptr;
+        g_theme_hover = -1;
+        g_theme_pressed = false;
         g_apply_feedback = false;
         g_name_edit = nullptr;
+        g_origRenameEditProc = nullptr;
+        ReleaseRenameBackdrop();
+        if (g_field_bg_brush)
+        {
+            DeleteObject(g_field_bg_brush);
+            g_field_bg_brush = nullptr;
+            g_field_bg_brush_color = 0;
+        }
         g_rename_dev = -1;
         g_hover_row = -1;
         g_hover_btn = nullptr;
@@ -3156,6 +4694,70 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
             auto paint = [&](LPDRAWITEMSTRUCT dis) -> BOOL {
 
+            // ---- 标题栏关闭按钮：无底玻璃圆钮，悬停/按下才浮出红色玻璃胶囊 ----
+            if (dis->CtlID == IDC_TITLE_CLOSE)
+            {
+                HDC hdc = dis->hDC;
+                RECT rc = dis->rcItem;
+                PaintControlBackdrop(hdc, rc, dis->hwndItem);
+                const bool hover = (g_hover_btn == dis->hwndItem);
+                const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+                if (GdiplusToken())
+                {
+                    Gdiplus::Graphics g(hdc);
+                    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+                    const float cw = (float)(rc.right - rc.left);
+                    const float ch = (float)(rc.bottom - rc.top);
+                    const float d = (float)Min2((int)cw, (int)ch) - (float)S(6);
+                    const float cx = (float)rc.left + cw * 0.5f;
+                    const float cy = (float)rc.top + ch * 0.5f;
+                    const Gdiplus::RectF circle(cx - d * 0.5f, cy - d * 0.5f, d, d);
+                    if (hover || pressed)
+                    {
+                        Gdiplus::Color top, bot, edge;
+                        if (g_dark_ui)
+                        {
+                            top = pressed ? Gdiplus::Color(242, 153, 27, 27)
+                                          : Gdiplus::Color(230, 220, 68, 68);
+                            bot = pressed ? Gdiplus::Color(238, 127, 29, 29)
+                                          : Gdiplus::Color(220, 180, 35, 35);
+                            edge = Gdiplus::Color(118, 255, 255, 255);
+                        }
+                        else
+                        {
+                            top = pressed ? Gdiplus::Color(242, 220, 38, 38)
+                                          : Gdiplus::Color(232, 246, 113, 113);
+                            bot = pressed ? Gdiplus::Color(238, 185, 28, 28)
+                                          : Gdiplus::Color(218, 234, 64, 64);
+                            edge = Gdiplus::Color(190, 255, 255, 255);
+                        }
+                        Gdiplus::GraphicsPath cp;
+                        AddRoundRect(cp, circle, d * 0.5f);
+                        Gdiplus::LinearGradientBrush fill(circle, top, bot, 90.0f);
+                        g.FillPath(&fill, &cp);
+                        g.SetClip(&cp);
+                        Gdiplus::LinearGradientBrush hl(
+                            Gdiplus::RectF(circle.X, circle.Y, d, d * 0.52f),
+                            Gdiplus::Color(g_dark_ui ? 56 : 96, 255, 255, 255),
+                            Gdiplus::Color(0, 255, 255, 255), 90.0f);
+                        g.FillRectangle(&hl, circle.X, circle.Y, d, d * 0.52f);
+                        g.ResetClip();
+                        Gdiplus::Pen ring(edge, 1.0f);
+                        g.DrawPath(&ring, &cp);
+                    }
+                    const float arm = d * 0.16f;
+                    Gdiplus::Pen mark((hover || pressed) ? Gdiplus::Color(255, 255, 255, 255)
+                                                         : Gp(kMuted),
+                                      (Gdiplus::REAL)Max2(2, S(2)));
+                    mark.SetStartCap(Gdiplus::LineCapRound);
+                    mark.SetEndCap(Gdiplus::LineCapRound);
+                    g.DrawLine(&mark, cx - arm, cy - arm, cx + arm, cy + arm);
+                    g.DrawLine(&mark, cx + arm, cy - arm, cx - arm, cy + arm);
+                }
+                return TRUE;
+            }
+
             // ---- 配色块 ----
             if (dis->CtlID >= IDC_COLOR0 && dis->CtlID < IDC_COLOR0 + (UINT)kChipCount)
             {
@@ -3169,57 +4771,45 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 {
                     Gdiplus::Graphics g(hdc);
                     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                    FillRoundRect(g, (float)rc.left, (float)rc.top,
-                                  (float)(rc.right - rc.left), (float)(rc.bottom - rc.top),
-                                  (float)S(9), Gp(c));
+                    const float cw = (float)(rc.right - rc.left);
+                    const float ch = (float)(rc.bottom - rc.top);
+                    // 和下方玻璃按钮同款全圆角胶囊：半径取高度一半，色块变成饱满的药丸形。
+                    const float crad = ch * 0.5f;
+                    FillRoundRect(g, (float)rc.left, (float)rc.top, cw, ch,
+                                  crad, Gp(c));
                     {
                         // 色块玻璃高光
                         Gdiplus::GraphicsPath cp;
-                        AddRoundRect(cp, Gdiplus::RectF((float)rc.left, (float)rc.top,
-                                                        (float)(rc.right - rc.left),
-                                                        (float)(rc.bottom - rc.top)),
-                                     (float)S(9));
+                        AddRoundRect(cp, Gdiplus::RectF((float)rc.left, (float)rc.top, cw, ch),
+                                     crad);
                         g.SetClip(&cp);
                         Gdiplus::LinearGradientBrush chl(
-                            Gdiplus::RectF((float)rc.left, (float)rc.top,
-                                           (float)(rc.right - rc.left),
-                                           (float)(rc.bottom - rc.top) * 0.5f),
+                            Gdiplus::RectF((float)rc.left, (float)rc.top, cw, ch * 0.5f),
                             Gdiplus::Color(85, 255, 255, 255),
                             Gdiplus::Color(0, 255, 255, 255), 90.0f);
-                        g.FillRectangle(&chl, (float)rc.left, (float)rc.top,
-                                        (float)(rc.right - rc.left),
-                                        (float)(rc.bottom - rc.top) * 0.5f);
+                        g.FillRectangle(&chl, (float)rc.left, (float)rc.top, cw, ch * 0.5f);
                         g.ResetClip();
                     }
+                    // 内侧玻璃折光边，和按钮的透镜内缘一致。
+                    Gdiplus::Pen rim(g_dark_ui ? Gdiplus::Color(74, 255, 255, 255)
+                                               : Gdiplus::Color(94, 255, 255, 255), 1.0f);
+                    StrokeRoundRect(g, (float)rc.left + 1.8f, (float)rc.top + 1.8f,
+                                    cw - 3.6f, ch - 3.6f,
+                                    (std::max)(0.0f, crad - 1.8f), rim);
                     // 悬停只略微加深中性描边，不再铺一圈醒目的蓝色焦点框。
                     Gdiplus::Pen border(g_dark_ui
                                             ? Gdiplus::Color(hover ? 126 : 70, 255, 255, 255)
                                             : Gdiplus::Color(hover ? 75 : 40, 15, 23, 42),
                                         hover ? 1.5f : 1.0f);
-                    StrokeRoundRect(g, (float)rc.left + 1.0f, (float)rc.top + 1.0f,
-                                    (float)(rc.right - rc.left) - 2.0f,
-                                    (float)(rc.bottom - rc.top) - 2.0f, (float)S(8), border);
+                    StrokeRoundRect(g, (float)rc.left + 0.8f, (float)rc.top + 0.8f,
+                                    cw - 1.6f, ch - 1.6f,
+                                    (std::max)(0.0f, crad - 0.8f), border);
                 }
                 wchar_t buf[8]{};
                 swprintf(buf, 8, L"%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
                 DrawTextIn(hdc, g_font_section, ChipTextColor(c), rc.left, rc.top,
                            rc.right - rc.left, rc.bottom - rc.top, buf,
                            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                return TRUE;
-            }
-
-            // ---- 页签：分段控件样式（圆角轨道 + 白色滑块 + 淡阴影） ----
-            if (dis->CtlID == IDC_TAB_APP || dis->CtlID == IDC_TAB_REF ||
-                dis->CtlID == IDC_TAB_BOARD)
-            {
-                const int tab = (dis->CtlID == IDC_TAB_APP) ? 0
-                                : (dis->CtlID == IDC_TAB_REF) ? 1 : 2;
-                const bool on = (g_cur_tab == tab);
-                const bool hover = (g_hover_btn == dis->hwndItem) && !on;
-                const bool focus = (GetFocus() == dis->hwndItem);
-                wchar_t caption[32]{};
-                GetWindowTextW(dis->hwndItem, caption, 32);
-                DrawTabButton(dis->hDC, dis->hwndItem, dis->rcItem, tab, on, hover, focus, caption);
                 return TRUE;
             }
 
@@ -3239,7 +4829,10 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 DrawTextIn(hdc, g_font_base, disabled ? kFaint : (hover ? kAccentDark : kInk2),
                            rc.left, rc.top, rc.right - rc.left - sw - S(8), rc.bottom - rc.top,
                            caption, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                DrawSwitch(hdc, sx, rc.top + (rc.bottom - rc.top - sh) / 2, sw, sh, on);
+                float sw_pos = 0.0f, sw_press = 0.0f;
+                GetSwitchVisual(dis->hwndItem, -1, on, sw_pos, sw_press);
+                DrawSwitch(hdc, sx, rc.top + (rc.bottom - rc.top - sh) / 2, sw, sh, on,
+                           sw_pos, sw_press);
                 return TRUE;
             }
 
@@ -3259,111 +4852,109 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 // 圆角外不会露灰底，也不再需要区分按钮在不在 footer。
                 PaintControlBackdrop(hdc, rc, dis->hwndItem);
 
+                // 对齐 liquid-glass-uni GlassButton 的材质体系：
+                // 次要操作 = 纯透玻璃（透出底图 + 折光内缘 + 细描边），
+                // 确定 = 品牌主色着色玻璃，应用 = 瓷白描边玻璃，已应用反馈 = 绿色着色玻璃。
+                // 不再使用厚重的高光渐变和层叠投影，整体更清透、边缘更利落。
                 COLORREF txt;
                 const bool dk = g_dark_ui;
-                Gdiplus::Color gtop, gbot, gborder, gglow(0, 0, 0, 0);
+                Gdiplus::Color cTop, cBot, cBorderTop, cBorderBot, cRimTop, cRimBot, cGloss, cDeep;
                 if (disabled)
                 {
-                    if (dk)
-                    {
-                        gtop = Gdiplus::Color(56, 255, 255, 255);
-                        gbot = Gdiplus::Color(30, 255, 255, 255);
-                        gborder = Gdiplus::Color(48, 255, 255, 255);
-                    }
-                    else
-                    {
-                        gtop = Gdiplus::Color(118, 255, 255, 255);
-                        gbot = Gdiplus::Color(68, 240, 246, 253);
-                        gborder = Gdiplus::Color(155, 255, 255, 255);
-                    }
+                    cTop = dk ? Gdiplus::Color(26, 255, 255, 255) : Gdiplus::Color(70, 255, 255, 255);
+                    cBot = dk ? Gdiplus::Color(14, 255, 255, 255) : Gdiplus::Color(38, 246, 250, 255);
+                    cBorderTop = cBorderBot = dk ? Gdiplus::Color(38, 255, 255, 255)
+                                                 : Gdiplus::Color(40, 60, 60, 67);
+                    cRimTop = cRimBot = Gdiplus::Color(0, 255, 255, 255);
+                    cGloss = Gdiplus::Color(0, 255, 255, 255);
+                    cDeep = Gdiplus::Color(0, 0, 0, 0);
                     txt = dk ? kFaint : RGB(148, 163, 184);
                 }
                 else if (primary)
                 {
-                    // 主按钮：高光蓝玻璃胶囊，顶部亮蓝 → 底部深蓝，带柔和蓝色投影
-                    gtop = pressed ? Gdiplus::Color(255, 42, 94, 210)
-                                   : (hover ? Gdiplus::Color(255, 104, 176, 255)
-                                            : Gdiplus::Color(255, 74, 160, 255));
-                    gbot = pressed ? Gdiplus::Color(255, 24, 82, 218)
-                                   : (hover ? Gdiplus::Color(255, 34, 116, 245)
-                                            : Gdiplus::Color(255, 20, 102, 236));
-                    gborder = Gdiplus::Color(170, 255, 255, 255);
-                    gglow = Gdiplus::Color(58, 30, 96, 235);
+                    // 品牌主色着色玻璃：饱和蓝仍能看到一点背后的光，边缘压一圈亮白折光。
+                    cTop = pressed ? Gdiplus::Color(244, 36, 132, 250)
+                                   : (hover ? Gdiplus::Color(248, 78, 172, 255)
+                                            : Gdiplus::Color(242, 52, 148, 255));
+                    cBot = pressed ? Gdiplus::Color(238, 0, 94, 216)
+                                   : (hover ? Gdiplus::Color(240, 8, 120, 242)
+                                            : Gdiplus::Color(236, 0, 102, 226));
+                    cBorderTop = Gdiplus::Color(150, 255, 255, 255);
+                    cBorderBot = Gdiplus::Color(70, 205, 232, 255);
+                    cRimTop = Gdiplus::Color(118, 255, 255, 255);
+                    cRimBot = Gdiplus::Color(38, 255, 255, 255);
+                    cGloss = Gdiplus::Color(88, 255, 255, 255);
+                    cDeep = Gdiplus::Color(28, 0, 42, 120);
                     txt = RGB(255, 255, 255);
                 }
                 else if (accentSoft)
                 {
                     if (g_apply_feedback)
                     {
-                        if (dk)
-                        {
-                            gtop = hover ? Gdiplus::Color(215, 40, 140, 92)
-                                         : Gdiplus::Color(200, 34, 126, 82);
-                            gbot = pressed ? Gdiplus::Color(184, 24, 100, 64)
-                                           : Gdiplus::Color(172, 26, 104, 66);
-                            gborder = Gdiplus::Color(112, 255, 255, 255);
-                            txt = RGB(134, 239, 172);
-                        }
-                        else
-                        {
-                            gtop = hover ? Gdiplus::Color(236, 244, 255, 242)
-                                         : Gdiplus::Color(220, 232, 253, 236);
-                            gbot = pressed ? Gdiplus::Color(215, 160, 232, 192)
-                                           : Gdiplus::Color(188, 187, 238, 206);
-                            gborder = Gdiplus::Color(235, 255, 255, 255);
-                            txt = RGB(21, 128, 61);
-                        }
+                        // 成功提示：绿色着色玻璃
+                        cTop = hover ? Gdiplus::Color(244, 68, 220, 126) : Gdiplus::Color(240, 44, 204, 110);
+                        cBot = pressed ? Gdiplus::Color(238, 14, 150, 68) : Gdiplus::Color(234, 20, 165, 82);
+                        cBorderTop = Gdiplus::Color(145, 255, 255, 255);
+                        cBorderBot = Gdiplus::Color(68, 205, 255, 220);
+                        cRimTop = Gdiplus::Color(112, 255, 255, 255);
+                        cRimBot = Gdiplus::Color(34, 255, 255, 255);
+                        cGloss = Gdiplus::Color(82, 255, 255, 255);
+                        cDeep = Gdiplus::Color(24, 0, 80, 34);
+                        txt = RGB(255, 255, 255);
                     }
                     else
                     {
-                        if (dk)
-                        {
-                            gtop = pressed ? Gdiplus::Color(184, 40, 92, 180)
-                                           : (hover ? Gdiplus::Color(210, 58, 124, 224)
-                                                    : Gdiplus::Color(176, 42, 100, 200));
-                            gbot = pressed ? Gdiplus::Color(160, 28, 68, 150)
-                                           : (hover ? Gdiplus::Color(190, 44, 104, 194)
-                                                    : Gdiplus::Color(146, 32, 80, 168));
-                            gborder = Gdiplus::Color(118, 180, 210, 255);
-                        }
-                        else
-                        {
-                            gtop = pressed ? Gdiplus::Color(205, 197, 223, 252)
-                                           : (hover ? Gdiplus::Color(214, 242, 250, 255)
-                                                    : Gdiplus::Color(190, 235, 246, 255));
-                            gbot = pressed ? Gdiplus::Color(200, 170, 208, 245)
-                                           : (hover ? Gdiplus::Color(182, 222, 240, 255)
-                                                    : Gdiplus::Color(145, 210, 232, 255));
-                            gborder = Gdiplus::Color(238, 255, 255, 255);
-                        }
-                        gglow = Gdiplus::Color(34, 59, 130, 246);
-                        txt = kAccentDark;
+                        // 瓷白描边：浅色瓷白玻璃，配深色文字和中性细描边（深浅主题都保持瓷白）
+                        cTop = pressed ? Gdiplus::Color(232, 226, 232, 240)
+                                       : (hover ? Gdiplus::Color(250, 255, 255, 255)
+                                                : Gdiplus::Color(240, 255, 255, 255));
+                        cBot = pressed ? Gdiplus::Color(220, 202, 212, 226)
+                                       : (hover ? Gdiplus::Color(232, 243, 248, 255)
+                                                : Gdiplus::Color(214, 240, 247, 255));
+                        cBorderTop = Gdiplus::Color(90, 60, 60, 67);
+                        cBorderBot = Gdiplus::Color(64, 60, 60, 67);
+                        cRimTop = Gdiplus::Color(205, 255, 255, 255);
+                        cRimBot = Gdiplus::Color(105, 255, 255, 255);
+                        cGloss = Gdiplus::Color(116, 255, 255, 255);
+                        cDeep = Gdiplus::Color(24, 30, 41, 82);
+                        txt = RGB(23, 23, 23);
                     }
                 }
                 else
                 {
-                    // 次要按钮：清晰的中性白玻璃胶囊，靠高光边和投影浮起，不偏蓝也不发灰。
+                    // 纯透玻璃：低不透明度白色覆盖，背后极光/卡片直接透出来，靠内外折射边把轮廓托起来。
                     if (dk)
                     {
-                        gtop = pressed ? Gdiplus::Color(184, 34, 46, 74)
-                                       : (hover ? Gdiplus::Color(222, 62, 78, 112)
-                                                : Gdiplus::Color(188, 50, 66, 98));
-                        gbot = pressed ? Gdiplus::Color(162, 24, 34, 58)
-                                       : (hover ? Gdiplus::Color(190, 46, 60, 92)
-                                                : Gdiplus::Color(154, 36, 48, 78));
-                        gborder = Gdiplus::Color(112, 255, 255, 255);
+                        cTop = pressed ? Gdiplus::Color(74, 255, 255, 255)
+                                       : (hover ? Gdiplus::Color(56, 255, 255, 255)
+                                                : Gdiplus::Color(38, 255, 255, 255));
+                        cBot = pressed ? Gdiplus::Color(42, 255, 255, 255)
+                                       : (hover ? Gdiplus::Color(30, 255, 255, 255)
+                                                : Gdiplus::Color(18, 255, 255, 255));
+                        cBorderTop = Gdiplus::Color(hover ? 112 : 72, 255, 255, 255);
+                        cBorderBot = Gdiplus::Color(hover ? 78 : 48, 255, 255, 255);
+                        cRimTop = Gdiplus::Color(hover ? 162 : 128, 255, 255, 255);
+                        cRimBot = Gdiplus::Color(hover ? 74 : 52, 190, 225, 255);
+                        cGloss = Gdiplus::Color(hover ? 58 : 42, 255, 255, 255);
+                        cDeep = Gdiplus::Color(34, 0, 0, 0);
+                        txt = RGB(255, 255, 255);
                     }
                     else
                     {
-                        gtop = pressed ? Gdiplus::Color(186, 226, 235, 246)
-                                       : (hover ? Gdiplus::Color(224, 255, 255, 255)
-                                                : Gdiplus::Color(176, 255, 255, 255));
-                        gbot = pressed ? Gdiplus::Color(160, 200, 216, 238)
-                                       : (hover ? Gdiplus::Color(164, 246, 250, 255)
-                                                : Gdiplus::Color(112, 242, 247, 255));
-                        gborder = Gdiplus::Color(242, 255, 255, 255);
+                        cTop = pressed ? Gdiplus::Color(190, 255, 255, 255)
+                                       : (hover ? Gdiplus::Color(170, 255, 255, 255)
+                                                : Gdiplus::Color(132, 255, 255, 255));
+                        cBot = pressed ? Gdiplus::Color(116, 242, 249, 255)
+                                       : (hover ? Gdiplus::Color(108, 243, 250, 255)
+                                                : Gdiplus::Color(72, 242, 248, 255));
+                        cBorderTop = Gdiplus::Color(hover ? 92 : 52, 60, 60, 67);
+                        cBorderBot = Gdiplus::Color(hover ? 66 : 34, 60, 60, 67);
+                        cRimTop = Gdiplus::Color(hover ? 230 : 186, 255, 255, 255);
+                        cRimBot = Gdiplus::Color(hover ? 128 : 86, 168, 220, 255);
+                        cGloss = Gdiplus::Color(hover ? 108 : 88, 255, 255, 255);
+                        cDeep = Gdiplus::Color(18, 20, 36, 78);
+                        txt = RGB(23, 23, 23);
                     }
-                    txt = kInk2;
                 }
 
                 if (GdiplusToken())
@@ -3371,57 +4962,78 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     Gdiplus::Graphics g(hdc);
                     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
                     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-                    const float bx = (float)rc.left;
-                    const float by = (float)rc.top;
-                    const float bw = (float)(rc.right - rc.left);
-                    const float bh = (float)(rc.bottom - rc.top);
-                    const float br = bh * 0.5f; // 胶囊圆角
+                    const float bx = (float)rc.left + 0.5f;
+                    const float by = (float)rc.top + 0.5f;
+                    const float bw = (float)(rc.right - rc.left) - 1.0f;
+                    const float bh = (float)(rc.bottom - rc.top) - 1.0f;
+                    const float br = bh * 0.5f;
 
-                    if (primary && !disabled)
+                    auto fill_ring = [&](const Gdiplus::RectF& outer_r, float outer_rad,
+                                         float inset, const Gdiplus::Color& top,
+                                         const Gdiplus::Color& bot) {
+                        const Gdiplus::RectF inner_r(outer_r.X + inset, outer_r.Y + inset,
+                                                     outer_r.Width - inset * 2.0f,
+                                                     outer_r.Height - inset * 2.0f);
+                        if (inner_r.Width <= 0.0f || inner_r.Height <= 0.0f)
+                            return;
+                        Gdiplus::GraphicsPath ring;
+                        ring.SetFillMode(Gdiplus::FillModeAlternate);
+                        AddRoundRect(ring, outer_r, outer_rad);
+                        AddRoundRect(ring, inner_r, (std::max)(0.0f, outer_rad - inset));
+                        Gdiplus::LinearGradientBrush rb(
+                            Gdiplus::RectF(bx, by, bw, bh), top, bot, 90.0f);
+                        g.FillPath(&rb, &ring);
+                    };
+
+                    // 极轻的悬浮投影：只托起 1px，保持清透不臃肿
+                    if (!disabled)
                     {
-                        FillRoundRect(g, bx, by + S(2), bw, bh, br,
-                                      Gdiplus::Color(42, 37, 99, 235));
-                        FillRoundRect(g, bx, by + 1.0f, bw, bh, br, gglow);
-                    }
-                    else if (!disabled)
-                    {
-                        FillRoundRect(g, bx, by + 1.5f, bw, bh, br,
-                                      dk ? Gdiplus::Color(38, 0, 0, 0)
-                                         : Gdiplus::Color(22, 30, 41, 82));
+                        const Gdiplus::Color sh = primary
+                            ? Gdiplus::Color(hover ? 42 : 26, 0, 90, 220)
+                            : (dk ? Gdiplus::Color(pressed ? 16 : 34, 0, 0, 0)
+                                  : Gdiplus::Color(pressed ? 10 : (hover ? 24 : 16), 30, 41, 82));
+                        FillRoundRect(g, bx, by + 1.0f, bw, bh, br, sh);
                     }
 
-                    // 主体：内缩 1px 的胶囊；边框改成外/内两条路径相减后填充，
-                    // 不再用 1px 描边叠在填充上，避免圆角处抗锯齿重叠出现毛刺/断点。
                     const Gdiplus::RectF body_rc(bx + 1.0f, by + 1.0f, bw - 2.0f, bh - 2.0f);
-                    const float br2 = br - 1.0f;
+                    const float body_br = br - 1.0f;
                     Gdiplus::GraphicsPath bp;
-                    AddRoundRect(bp, body_rc, br2);
-                    Gdiplus::LinearGradientBrush body(body_rc, gtop, gbot, 90.0f);
+                    AddRoundRect(bp, body_rc, body_br);
+
+                    // 玻璃主体：半透明或着色渐变，直接透出背部背景
+                    Gdiplus::LinearGradientBrush body(body_rc, cTop, cBot, 90.0f);
                     g.FillPath(&body, &bp);
 
-                    // 顶部玻璃高光：上亮下透，底边再补一条很淡的反光
+                    // 内部上下折射：顶部镜面高光 + 底部内侧压暗（玻璃厚度感）
                     if (!disabled)
                     {
                         g.SetClip(&bp);
                         Gdiplus::LinearGradientBrush hl(
-                            Gdiplus::RectF(bx, by, bw, bh * 0.52f),
-                            Gdiplus::Color(primary ? 105 : (dk ? 46 : 120), 255, 255, 255),
+                            Gdiplus::RectF(bx, by, bw, bh * 0.50f), cGloss,
                             Gdiplus::Color(0, 255, 255, 255), 90.0f);
-                        g.FillRectangle(&hl, bx, by, bw, bh * 0.52f);
-                        Gdiplus::LinearGradientBrush rim(
-                            Gdiplus::RectF(bx, by + bh * 0.78f, bw, bh * 0.22f),
-                            Gdiplus::Color(0, 255, 255, 255),
-                            Gdiplus::Color(primary ? 46 : (dk ? 26 : 58), 255, 255, 255), 90.0f);
-                        g.FillRectangle(&rim, bx, by + bh * 0.78f, bw, bh * 0.22f);
+                        g.FillRectangle(&hl, bx, by, bw, bh * 0.50f);
+                        const float deep_y = by + bh * 0.72f;
+                        Gdiplus::LinearGradientBrush deep(
+                            Gdiplus::RectF(bx, deep_y, bw, bh * 0.28f),
+                            Gdiplus::Color(0, cDeep.GetR(), cDeep.GetG(), cDeep.GetB()),
+                            cDeep, 90.0f);
+                        g.FillRectangle(&deep, bx, deep_y, bw, bh * 0.28f);
                         g.ResetClip();
                     }
 
-                    Gdiplus::GraphicsPath ring;
-                    ring.SetFillMode(Gdiplus::FillModeAlternate);
-                    AddRoundRect(ring, Gdiplus::RectF(bx, by, bw, bh), br);
-                    AddRoundRect(ring, body_rc, br2);
-                    Gdiplus::SolidBrush border(gborder);
-                    g.FillPath(&border, &ring);
+                    // 内侧折光环：2px 左右的透镜边缘高光/环境反光
+                    if (!disabled)
+                        fill_ring(body_rc, body_br, 2.0f, cRimTop, cRimBot);
+
+                    // 1px 外描边：外/内两条路径相减后填充，圆角处连续不发毛
+                    fill_ring(Gdiplus::RectF(bx, by, bw, bh), br, 1.0f, cBorderTop, cBorderBot);
+
+                    // 按下瞬间的轻微内亮，模拟按压时玻璃受光
+                    if (pressed && !disabled)
+                        FillRoundRect(g, body_rc.X + 2.0f, body_rc.Y + 2.0f,
+                                      body_rc.Width - 4.0f, body_rc.Height - 4.0f,
+                                      (std::max)(0.0f, body_br - 2.0f),
+                                      Gdiplus::Color(22, 255, 255, 255));
                 }
                 wchar_t caption[64];
                 GetWindowTextW(dis->hwndItem, caption, 64);
@@ -3447,7 +5059,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             const UINT code = HIWORD(wp);
 
             if (code == EN_SETFOCUS || code == EN_KILLFOCUS)
-                InvalidateRect(hwnd, nullptr, TRUE);
+                InvalidateFieldFocusArea(hwnd, (HWND)lp);
 
             // BS_OWNERDRAW 的按钮在双击时第二次点击发的是 BN_DOUBLECLICKED 而不是
             // BN_CLICKED；把两者都当成一次点击，这样快速连点开关不会“点一下卡一下”。
@@ -3470,24 +5082,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 if (g_name_edit)
                     SetTimer(hwnd, kRenameBlurTimer, 60, nullptr);
-                return TRUE;
-            }
-            if ((id == IDC_TAB_APP || id == IDC_TAB_REF || id == IDC_TAB_BOARD) &&
-                code == BN_CLICKED)
-            {
-                const int tab = (id == IDC_TAB_APP) ? 0
-                                : (id == IDC_TAB_REF) ? 1 : 2;
-                if (g_cur_tab != tab)
-                {
-                    g_cur_tab = tab;
-                    SyncDetailVisible(hwnd);
-                    if (tab == 2)
-                    {
-                        // 只在进入板载配置页时重读一次名称。
-                        Plugin::Instance().RequestK5BoardNamesRefresh();
-                    }
-                    InvalidateRect(hwnd, nullptr, TRUE);
-                }
                 return TRUE;
             }
             if ((id == IDC_UP || id == IDC_DOWN) && code == BN_CLICKED)
@@ -3517,6 +5111,11 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (id == IDC_RENAME_CANCEL && code == BN_CLICKED)
             {
                 EndRename(hwnd, false);
+                return TRUE;
+            }
+            if (id == IDC_TITLE_CLOSE && code == BN_CLICKED)
+            {
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
                 return TRUE;
             }
             if (id == IDC_RESET)
@@ -3639,6 +5238,123 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return TRUE;
         }
+        if (wp == kTabAnimTimer)
+        {
+            if (!g_tab_anim_active)
+            {
+                KillTimer(hwnd, kTabAnimTimer);
+                return TRUE;
+            }
+            const double a = (double)(GetTickCount64() - g_tab_anim_start) /
+                             (double)(std::max)(1, g_tab_anim_ms);
+            const float t = (float)(a < 0.0 ? 0.0 : (a > 1.0 ? 1.0 : a));
+            float e;
+            if (g_tab_anim_overshoot)
+            {
+                const float c1 = 0.85f;
+                const float c3 = c1 + 1.0f;
+                const float u = t - 1.0f;
+                e = 1.0f + c3 * u * u * u + c1 * u * u;
+            }
+            else
+            {
+                const float inv = 1.0f - t;
+                e = 1.0f - inv * inv * inv;
+            }
+            g_tab_pill_pos = g_tab_anim_from_pos + (g_tab_anim_to_pos - g_tab_anim_from_pos) * e;
+            float sw = g_tab_anim_from_swell +
+                       (g_tab_anim_to_swell - g_tab_anim_from_swell) * t +
+                       g_tab_anim_peak * std::sin(3.14159265f * t);
+            if (sw < 0.0f)
+                sw = 0.0f;
+            if (sw > 1.10f)
+                sw = 1.10f;
+            g_tab_lens_swell = sw;
+            if (t >= 1.0f)
+            {
+                g_tab_pill_pos = g_tab_anim_to_pos;
+                g_tab_lens_swell = g_tab_anim_to_swell;
+                g_tab_anim_active = false;
+                if (g_tab_anim_settle)
+                {
+                    g_tab_lens_active = false;
+                    g_tab_lens_swell = 0.0f;
+                    const int n = TabVisibleCount();
+                    g_tab_pill_pos = (float)(std::min)((std::max)(g_cur_tab, 0), n - 1);
+                }
+                KillTimer(hwnd, kTabAnimTimer);
+            }
+            if (g_tab_strip)
+                InvalidateRect(g_tab_strip, nullptr, FALSE);
+            return TRUE;
+        }
+        if (wp == kSwitchAnimTimer)
+        {
+            const ULONGLONG now = GetTickCount64();
+            float dt = 0.012f;
+            if (g_switch_anim_last != 0)
+            {
+                const float sec = (float)((double)(now - g_switch_anim_last) / 1000.0);
+                if (sec > 0.002f)
+                    dt = (std::min)(0.03f, sec);
+            }
+            g_switch_anim_last = now;
+            bool any = false;
+            HWND invalidated[32];
+            int inv_count = 0;
+            for (auto& a : g_switch_anims)
+            {
+                if (!a.dragging)
+                {
+                    const float k = 520.0f, c = 34.0f;
+                    a.vel += ((a.target - a.pos) * k - a.vel * c) * dt;
+                    a.pos += a.vel * dt;
+                    if (std::fabs(a.pos - a.target) < 0.001f && std::fabs(a.vel) < 0.01f)
+                    {
+                        a.pos = a.target;
+                        a.vel = 0.0f;
+                    }
+                }
+                if (std::fabs(a.press - a.pressTarget) > 0.0005f)
+                {
+                    float np = a.press + (a.pressTarget - a.press) * (std::min)(1.0f, dt * 22.0f);
+                    if (std::fabs(np - a.pressTarget) < 0.01f)
+                        np = a.pressTarget;
+                    a.press = np;
+                }
+                const bool moving = a.dragging || a.pressed ||
+                                    std::fabs(a.pos - a.target) > 0.001f ||
+                                    std::fabs(a.vel) > 0.01f ||
+                                    std::fabs(a.press - a.pressTarget) > 0.001f;
+                if (moving)
+                {
+                    any = true;
+                    if (a.owner)
+                    {
+                        bool seen = false;
+                        for (int i = 0; i < inv_count; ++i)
+                        {
+                            if (invalidated[i] == a.owner)
+                            {
+                                seen = true;
+                                break;
+                            }
+                        }
+                        if (!seen && inv_count < 32)
+                        {
+                            invalidated[inv_count++] = a.owner;
+                            InvalidateRect(a.owner, nullptr, FALSE);
+                        }
+                    }
+                }
+            }
+            if (!any)
+            {
+                KillTimer(hwnd, kSwitchAnimTimer);
+                g_switch_anim_last = 0;
+            }
+            return TRUE;
+        }
         if (wp == kApplyFeedbackTimer)
         {
             ClearApplyFeedback(hwnd);
@@ -3736,8 +5452,10 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         g_dpi = dpi ? (int)dpi : 96;
     }
 
-    // 按已保存的配置决定本次对话框的浅色 / 深色主题
-    g_dark_ui = PluginConfig::Instance().Layout().dark_ui;
+    // 按已保存的主题模式决定本次对话框的浅色 / 深色外观
+    g_theme_mode = PluginConfig::Instance().Layout().theme_mode;
+    g_theme_mode = (std::min)((std::max)(g_theme_mode, 0), 2);
+    g_dark_ui = ResolveDarkUi(g_theme_mode);
 
     // Win11 圆角 + 标题栏/边框配色（旧系统失败自动忽略）
     ApplyUiTheme(hDlg, false);
@@ -3781,9 +5499,7 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     ComputeLayout(hDlg);
     const DlgLayout& L = g_lay;
 
-    RECT wnd{ 0, 0, L.w, L.h };
-    AdjustWindowRectEx(&wnd, kDlgStyle, FALSE, 0);
-    const int W = wnd.right - wnd.left, H = wnd.bottom - wnd.top;
+    const int W = L.w, H = L.h;
 
     auto mk = [&](UINT id, const wchar_t* text, int x, int y, int w, int h, DWORD style) {
         HWND ctrl = CreateWindowExW(0, L"BUTTON", text,
@@ -3800,13 +5516,15 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     };
     auto mkEdit = [&](UINT id, int x, int y, int w, int h) {
         HWND ctrl = CreateWindowExW(0, L"EDIT", L"",
-                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS |
+                                        ES_AUTOHSCROLL,
                                     x, y, w, h, hDlg, (HMENU)(UINT_PTR)id, hInst, nullptr);
         if (ctrl)
         {
             SendMessageW(ctrl, WM_SETFONT, (WPARAM)g_font_base, TRUE);
             SendMessageW(ctrl, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
-                         MAKELPARAM(S(4), S(4)));
+                         MAKELPARAM(S(12), S(12)));
+            // 不子类化 EDIT：文字/选区/光标/背景全部由原生控件绘制，彻底避免自绘闪烁。
         }
         return ctrl;
     };
@@ -3832,6 +5550,11 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         ti.lpszText = const_cast<LPWSTR>(text);
         SendMessageW(g_hTip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
     };
+
+    // 自绘液态玻璃标题栏右上角的关闭按钮（和背景连成一体，无系统标题栏外壳）
+    if (HWND close_btn = mk(IDC_TITLE_CLOSE, L"", L.title_close_x, L.title_close_y,
+                            L.title_close_w, L.title_close_h, BS_OWNERDRAW))
+        addTip(close_btn, L"关闭窗口");
 
     // 左侧设备栏：自定义窗口类，整块先画到内存位图再一次性 BitBlt。
     // 不使用原生 LISTBOX / LBS_OWNERDRAWFIXED，鼠标扫过时没有系统列表的闪白。
@@ -3870,12 +5593,43 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
             ShowWindow(cb, SW_HIDE);
             addTip(cb, L"放弃改名，保留原设备名。");
         }
-        mk(IDC_TAB_APP, L"外观", L.tab_btn_x[0], L.tab_btn_y, L.tab_btn_w, L.tab_btn_h,
-           BS_OWNERDRAW | WS_TABSTOP);
-        mk(IDC_TAB_REF, L"刷新策略", L.tab_btn_x[1], L.tab_btn_y, L.tab_btn_w, L.tab_btn_h,
-           BS_OWNERDRAW | WS_TABSTOP);
-        mk(IDC_TAB_BOARD, L"板载配置", L.tab_btn_x[2], L.tab_btn_y, L.tab_btn_w, L.tab_btn_h,
-           BS_OWNERDRAW | WS_TABSTOP);
+        // 分段导航：单个自绘控件，四周留出膨胀余量以便液态透镜能溢出轨道边缘。
+        {
+            static const wchar_t* kTabStripClass = L"PeripheralBatteryTabStrip";
+            WNDCLASSEXW wc{};
+            wc.cbSize = sizeof(wc);
+            if (!GetClassInfoExW(hInst, kTabStripClass, &wc))
+            {
+                wc.style = CS_HREDRAW | CS_VREDRAW;
+                wc.lpfnWndProc = TabStripWndProc;
+                wc.hInstance = hInst;
+                wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
+                wc.lpszClassName = kTabStripClass;
+                RegisterClassExW(&wc);
+            }
+            const int px = TabPadX(), py = TabPadY();
+            HWND strip = CreateWindowExW(0, kTabStripClass, L"",
+                                         WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                                         L.tab_x - px, L.tab_y - py,
+                                         L.tab_w + px * 2, L.tab_h + py * 2,
+                                         hDlg, (HMENU)(UINT_PTR)IDC_TABSTRIP, hInst, nullptr);
+            g_tab_strip = strip;
+        }
+        // 主题分段导航：跟随系统 / 浅色 / 深色
+        {
+            static const wchar_t* kThemeSegClass = L"PeripheralBattery.ThemeSeg";
+            WNDCLASSEXW wc{};
+            wc.cbSize = sizeof(wc);
+            if (!GetClassInfoExW(hInst, kThemeSegClass, &wc))
+            {
+                wc.style = CS_HREDRAW | CS_VREDRAW;
+                wc.lpfnWndProc = ThemeSegWndProc;
+                wc.hInstance = hInst;
+                wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
+                wc.lpszClassName = kThemeSegClass;
+                RegisterClassExW(&wc);
+            }
+        }
     }
 
     // 外观页：数值 2x2，每台设备一套，只显示当前设备的
@@ -3885,7 +5639,7 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         for (int dev = 0; dev < kDeviceCount; ++dev)
         {
             HWND e = mkEdit(IDC_NUM0 + dev * kNumFieldsCount + i,
-                            L.num_col_x[col] + L.field_inset,
+                            L.num_field_x[col] + L.field_inset,
                             L.num_field_y[row] + L.field_inset,
                             L.num_field_w - L.field_inset * 2,
                             L.field_h - L.field_inset * 2);
@@ -3939,7 +5693,7 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
                 ++idx;
         const int col = idx % 2, row = idx / 2;
         HWND e = mkEdit(IDC_REF0 + i,
-                        L.ref_x[col] + L.field_inset,
+                        L.ref_field_x[col] + L.field_inset,
                         L.ref_field_y[row] + L.field_inset,
                         L.ref_field_w - L.field_inset * 2,
                         L.field_h - L.field_inset * 2);
@@ -3976,9 +5730,12 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
         HWND dbl = mk(IDC_DBLCLICK_OPEN, kDblClickLabel, L.g_tog_x[1], L.g_tog_y,
                       L.g_tog_w[1], L.g_tog_h, BS_OWNERDRAW | WS_TABSTOP);
         addTip(dbl, L"开启后双击任务栏上的电量区域可直接打开本显示设置。");
-        HWND theme = mk(IDC_DARK_UI, kDarkUiLabel, L.g_tog_x[2], L.g_tog_y,
-                        L.g_tog_w[2], L.g_tog_h, BS_OWNERDRAW | WS_TABSTOP);
-        addTip(theme, L"开启后把本设置界面切换为深色液态玻璃外观，任务栏显示不受影响。");
+        HWND theme = CreateWindowExW(0, L"PeripheralBattery.ThemeSeg", L"",
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                                     L.g_theme_x, L.g_theme_y, L.g_theme_w, L.g_theme_h,
+                                     hDlg, (HMENU)(UINT_PTR)IDC_THEME_SEG, hInst, nullptr);
+        g_theme_seg = theme;
+        addTip(theme, L"设置界面外观：跟随系统会随 Windows 深色 / 浅色自动切换。");
         mk(IDC_RESET, L"全部恢复默认", L.g_reset_x, L.g_reset_y,
            L.g_reset_w, L.g_reset_h, BS_OWNERDRAW | WS_TABSTOP);
         addTip(GetDlgItem(hDlg, IDC_RESET),
@@ -3992,9 +5749,26 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     g_board_ui_key_valid = false;
     g_board_ui_pending = -1;
     g_board_ui_pending_since = 0;
+    g_switch_anims.clear();
+    g_switch_drag_owner = nullptr;
+    g_switch_drag_slot = -999;
+    g_switch_anim_last = 0;
     g_hover_btn = nullptr;
     g_hover_row = -1;
     g_apply_feedback = false;
+    g_tab_anim_active = false;
+    g_tab_anim_settle = true;
+    g_tab_anim_overshoot = false;
+    g_tab_lens_active = false;
+    g_tab_dragging = false;
+    g_tab_pressed = false;
+    g_tab_moved = false;
+    g_tab_keyboard_focus = false;
+    g_tab_hover = -1;
+    g_tab_down_slot = -1;
+    g_tab_pill_pos = 0.0f;
+    g_tab_lens_swell = 0.0f;
+    g_tab_pointer_x = 0.0f;
     SyncDetailVisible(hDlg);
     RefreshDeviceList(hDlg);
     SetTimer(hDlg, kBoardPollTimer, 1000, nullptr);

@@ -209,7 +209,16 @@ void PluginConfig::Load()
     m_layout.dblclick_open = ReadIntValue(p, L"dblclick_open", m_layout.dblclick_open ? 1 : 0, 0, 1) != 0;
     m_layout.k5_dblclick_cycle =
         ReadIntValue(p, L"k5_dblclick_cycle", m_layout.k5_dblclick_cycle ? 1 : 0, 0, 1) != 0;
-    m_layout.dark_ui = ReadIntValue(p, L"dark_ui", m_layout.dark_ui ? 1 : 0, 0, 1) != 0;
+    // 优先读新的三档主题；旧配置只有 dark_ui 时迁移成固定的浅色 / 深色。
+    int theme_mode = 0;
+    if (ReadIntIn(p, kSection, L"theme_mode", theme_mode))
+        m_layout.theme_mode = Clamp(theme_mode, 0, 2);
+    else
+    {
+        int legacy_dark = 0;
+        if (ReadIntIn(p, kSection, L"dark_ui", legacy_dark))
+            m_layout.theme_mode = legacy_dark ? 2 : 1;
+    }
 
     // 每台设备的外观：自己的段优先，缺项回落到 1.0.0 的 [Advanced] 全局值
     for (int dev = 0; dev < kDeviceCount; ++dev)
@@ -284,7 +293,9 @@ void PluginConfig::Save()
     WriteInt(p, kSection, L"show_sep", layout.show_sep ? 1 : 0);
     WriteInt(p, kSection, L"dblclick_open", layout.dblclick_open ? 1 : 0);
     WriteInt(p, kSection, L"k5_dblclick_cycle", layout.k5_dblclick_cycle ? 1 : 0);
-    WriteInt(p, kSection, L"dark_ui", layout.dark_ui ? 1 : 0);
+    WriteInt(p, kSection, L"theme_mode", layout.theme_mode);
+    // 兼容旧版本：旧版只认 dark_ui，这里同步写一份。
+    WriteInt(p, kSection, L"dark_ui", layout.theme_mode == 2 ? 1 : 0);
 
     // 每台设备的外观写自己的段
     for (int dev = 0; dev < kDeviceCount; ++dev)
@@ -371,6 +382,7 @@ void PluginConfig::SanitizeLocked()
 
     m_layout.sep_w = Clamp(m_layout.sep_w, 0, 60);
     m_layout.pad_lr = Clamp(m_layout.pad_lr, 0, 20);
+    m_layout.theme_mode = Clamp(m_layout.theme_mode, 0, 2);
 
     for (int i = 0; i < kDeviceCount; ++i)
     {
