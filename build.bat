@@ -83,7 +83,9 @@ rem can run TrafficMonitor already has them -- linking the CRT statically would
 rem only add ~160 KB with no benefit.
 rem /Gy /Gw keep every function / data item in its own section so the linker
 rem can drop the unused ones (/OPT:REF) and fold duplicates (/OPT:ICF).
-cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O2 /MD /Gy /Gw /W3 ^
+rem /O1 以体积优先（比 /O2 小约 18%）；/GR- 关闭本插件未用到的 C++ RTTI；
+rem 保留默认 /GS 栈保护，不用 /GS- 换那 4 KB。
+cl /nologo /c /EHsc /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /O1 /MD /Gy /Gw /W3 /GR- ^
     /I"%ROOT%src\common" ^
     /I"%ROOT%src\devices\g87" /I"%ROOT%src\devices\a5_ultra" ^
     /I"%ROOT%src\devices\ds5" /I"%ROOT%src\devices\g7_pro" /I"%ROOT%src\devices\k5_ultra" ^
