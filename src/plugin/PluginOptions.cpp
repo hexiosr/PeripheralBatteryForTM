@@ -840,7 +840,8 @@ bool CaptureHdc24(HDC src, int x, int y, int w, int h, HdcSnapshot24& out)
 // 玻璃薄雾、边缘色散、指针光斑和镜面边，而不是盖一层浓白渐变。
 void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
                       float x, float y, float w, float h, float r,
-                      float swell, float pointer_local_x, bool dk)
+                      float swell, float pointer_local_x, bool dk,
+                      bool pointer_glow = true, float magnification = 0.0f)
 {
     const float cx = x + w * 0.5f;
     const float cy = y + h * 0.5f;
@@ -863,7 +864,7 @@ void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
         Gdiplus::Bitmap shot(snap.w, snap.h, snap.stride, PixelFormat24bppRGB,
                              const_cast<BYTE*>(snap.bits.data()));
         const float grow = (std::max)(0.0f, (std::min)(1.10f, swell)) / 1.10f;
-        const float mag = 1.07f + 0.08f * grow;
+        const float mag = magnification > 0.0f ? magnification : 1.07f + 0.08f * grow;
         const float sw = w / mag;
         const float sh = h / mag;
         float sx = cx - sw * 0.5f;
@@ -898,6 +899,7 @@ void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
     }
 
     // 4) 指针光斑：拖动时随指针柔和点亮透镜
+    if (pointer_glow)
     {
         const float radius = (std::max)(h * 0.72f, w * 0.14f);
         float px = pointer_local_x < 0.0f ? cx : pointer_local_x;
@@ -917,11 +919,18 @@ void DrawTabGlassLens(Gdiplus::Graphics& g, const HdcSnapshot24& snap,
     }
     g.ResetClip();
 
-    // 5) 外缘：细暗线 + 均匀的玻璃亮边（纯色描边，无渐变边界）
+    // 5) 外缘：细暗线 + 柔光过渡 + 玻璃亮边。用高质量描边并把亮边拆成
+    //    「柔光外晕 + 核心细线」，避免深色背景上一条 1.3px 亮线形成硬锯齿。
+    g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+    g.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
     {
         Gdiplus::Pen outer_shadow(Gdiplus::Color(dk ? 64 : 26, 0, 0, 0), 1.0f);
         g.DrawPath(&outer_shadow, &lp);
-        Gdiplus::Pen rim(Gdiplus::Color(dk ? 150 : 175, 255, 255, 255), 1.3f);
+        Gdiplus::Pen halo(Gdiplus::Color(dk ? 22 : 18, 255, 255, 255), 4.2f);
+        g.DrawPath(&halo, &lp);
+        Gdiplus::Pen soft(Gdiplus::Color(dk ? 48 : 42, 255, 255, 255), 2.5f);
+        g.DrawPath(&soft, &lp);
+        Gdiplus::Pen rim(Gdiplus::Color(dk ? 122 : 175, 255, 255, 255), 1.15f);
         g.DrawPath(&rim, &lp);
     }
 }
@@ -4225,6 +4234,7 @@ void PaintDeviceList(HWND hwnd, HDC dc)
     Plugin* self = (Plugin*)GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA);
     if (!self)
         return;
+    int sel_row = -1;
 
     for (int row = 0; row < kDeviceCount; ++row)
     {
@@ -4236,24 +4246,14 @@ void PaintDeviceList(HWND hwnd, HDC dc)
         const int row_h = rc.bottom - rc.top;
         const bool sel = (dev == g_cur_dev);
         const bool hov = (row == g_hover_row) && !sel;
+        if (sel)
+            sel_row = row;
 
         if (GdiplusToken())
         {
             Gdiplus::Graphics g(dc);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            if (sel)
-            {
-                FillRoundRect(g, (float)rc.left, (float)rc.top,
-                              (float)(rc.right - rc.left), (float)row_h,
-                              (float)S(11), g_dark_ui ? Gdiplus::Color(52, 255, 255, 255)
-                                                      : Gdiplus::Color(162, 255, 255, 255));
-                Gdiplus::Pen p(g_dark_ui ? Gdiplus::Color(96, 255, 255, 255)
-                                         : Gdiplus::Color(230, 255, 255, 255), 1.2f);
-                StrokeRoundRect(g, (float)rc.left + 0.6f, (float)rc.top + 0.6f,
-                                (float)(rc.right - rc.left) - 1.2f, (float)row_h - 1.2f,
-                                (float)S(11), p);
-            }
-            else if (hov)
+            if (hov)
             {
                 FillRoundRect(g, (float)rc.left, (float)rc.top,
                               (float)(rc.right - rc.left), (float)row_h,
@@ -4277,6 +4277,25 @@ void PaintDeviceList(HWND hwnd, HDC dc)
         GetSwitchVisual(hwnd, row, sw_on, sw_pos, sw_press);
         DrawSwitch(dc, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, sw_on,
                    sw_pos, sw_press);
+    }
+
+    // 选中行不做平铺底色，改为整块液态玻璃透镜：折射下方图标 / 名称 / 开关，
+    // 叠加玻璃薄雾、边缘色散和柔光描边，让「设备选中」也有和分段导航一致的质感。
+    if (GdiplusToken() && sel_row >= 0)
+    {
+        RECT sr{};
+        DeviceListRowRect(hwnd, sel_row, sr);
+        HdcSnapshot24 snap;
+        if (CaptureHdc24(dc, 0, 0, cr.right, cr.bottom, snap))
+        {
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+            DrawTabGlassLens(g, snap, (float)sr.left, (float)sr.top,
+                             (float)(sr.right - sr.left), (float)(sr.bottom - sr.top),
+                             (float)S(11), 0.0f, -1.0f, g_dark_ui,
+                             false, 1.03f);
+        }
     }
 }
 
