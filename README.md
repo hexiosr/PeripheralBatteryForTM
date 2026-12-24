@@ -24,10 +24,6 @@
 
 ![显示设置](docs/display-settings.png)
 
-- 左侧设备列表可逐台开启 / 关闭任务栏显示；上移 / 下移调整顺序，「恢复默认排序」只重置顺序，不改变勾选、名称和其他设置。
-- 「外观」页调整当前设备的阈值与尺寸、电量配色、电量数值以及无数据时的显示文本。
-- 「刷新策略」页调整当前设备的休眠判定、使用判定、刷新间隔和最短查询间隔。
-- 选中 K5 Ultra 时会多出「板载配置」页，用于切换三套板载配置。
 
 ## K5 Ultra 板载配置快捷切换
 
@@ -35,24 +31,11 @@
 
 ![K5 Ultra 板载配置](docs/board-config.png)
 
-- 打开这个插件的**显示设置**，选中 K5 Ultra 后，在「刷新策略」后面会多出
-  **板载配置**页；三套配置分别用蓝、紫、翠绿编号徽标区分，各有一个开关，一次只能开启一套，
-  打开另一个开关即可切换（点击后开关立即响应，真正的切换在后台完成）；当前生效项由
-  开关状态和「当前生效」副标题标识；
-- **双击任务栏上的 K5 Ultra 电量段**：循环切换到下一套板载；
-- 板载配置页还有一个「双击 K5 Ultra 电量段切换板载」开关，默认开启；
-  关闭后双击 K5 Ultra 段不再切换，而是按底部「双击打开显示设置」的设置处理；
-- 悬停提示里会显示当前板载。
-
-板载配置页只在 K5 Ultra 下出现，其它设备段的行为不变。板载索引来自鼠标的 `0x0002` 应答，
-切换用 `0x0906`（1 字节索引），名称用 `0x0905` 读取；启动时读一次，之后只在切换板载和
-进入板载配置页时重读。切换由插件后台线程发送 HID 命令，
-不需要打开 M HUB 网页驱动。
 
 
 ## 安装
 
-从 [Releases](https://github.com/hexiosr/PeripheralBatteryForTM/releases/latest) 下载 `PeripheralBattery.dll`，退出 TrafficMonitor 后放入其 `plugins` 目录，重启并启用插件。仅提供 x64 版本。
+从 [Releases](https://github.com/hexiosr/PeripheralBatteryForTM/releases/latest) 下载 `PeripheralBattery.dll`，退出 TrafficMonitor 后放入其 `plugins` 目录，重启并启用插件。
 
 
 ## 构建
