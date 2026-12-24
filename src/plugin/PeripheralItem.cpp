@@ -127,7 +127,7 @@ bool PeripheralItem::HitK5(int x, int y) const
            y >= m_k5_top && y < m_k5_bottom;
 }
 
-int PeripheralItem::OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag)
+int PeripheralItem::OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int)
 {
     // K5 Ultra 电量段是板载配置的快捷开关：开关开启时双击循环下一套。
     // （完整的三套板载选择在「显示设置 → 板载配置」页里）

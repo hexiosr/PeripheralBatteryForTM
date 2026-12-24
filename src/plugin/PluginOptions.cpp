@@ -72,8 +72,6 @@ bool g_theme_dragging = false;
 bool g_theme_moved = false;
 bool g_theme_keyboard_focus = false;
 int g_theme_down_x = 0;
-int g_theme_down_y = 0;
-int g_theme_down_slot = -1;
 float g_theme_pill_pos = 0.0f;
 float g_theme_lens_swell = 0.0f;
 float g_theme_pointer_x = 0.0f;
@@ -112,8 +110,6 @@ inline COLORREF MutedColor() { return g_dark_ui ? RGB(203, 213, 225) : RGB(100, 
 inline COLORREF FaintColor() { return g_dark_ui ? RGB(148, 163, 184) : RGB(148, 163, 184); }
 inline COLORREF AccentColor() { return g_dark_ui ? RGB(96, 165, 250) : RGB(37, 99, 235); }
 inline COLORREF AccentDarkColor() { return g_dark_ui ? RGB(255, 255, 255) : RGB(29, 78, 216); }
-inline COLORREF AccentSoftColor() { return g_dark_ui ? RGB(30, 58, 95) : RGB(234, 242, 255); }
-inline COLORREF LineColor() { return g_dark_ui ? RGB(51, 65, 85) : RGB(226, 232, 240); }
 inline COLORREF InputBorderColor() { return g_dark_ui ? RGB(58, 75, 104) : RGB(221, 224, 241); }
 inline COLORREF FieldFillColor() { return g_dark_ui ? RGB(36, 44, 64) : RGB(246, 248, 255); }
 inline COLORREF DialogBgColor() { return g_dark_ui ? RGB(7, 11, 22) : RGB(243, 246, 251); }
@@ -124,8 +120,6 @@ inline COLORREF WarmColor() { return g_dark_ui ? RGB(251, 191, 36) : RGB(180, 83
 #define kFaint FaintColor()
 #define kAccent AccentColor()
 #define kAccentDark AccentDarkColor()
-#define kAccentSoft AccentSoftColor()
-#define kLine LineColor()
 #define kInputBorder InputBorderColor()
 #define kDialogBg DialogBgColor()
 #define kWarm WarmColor()
@@ -434,7 +428,6 @@ bool g_tab_pressed = false;
 bool g_tab_moved = false;
 bool g_tab_keyboard_focus = false;
 int g_tab_down_x = 0;
-int g_tab_down_y = 0;
 int g_tab_down_slot = -1;
 int g_tab_hover = -1;
 float g_tab_pill_pos = 0.0f;
@@ -1336,8 +1329,6 @@ LRESULT CALLBACK ThemeSegWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_theme_moved = false;
             g_theme_dragging = false;
             g_theme_down_x = x;
-            g_theme_down_y = y;
-            g_theme_down_slot = slot;
             g_theme_pointer_x = (float)x;
             g_theme_hover = slot;
             if (slot == g_theme_mode)
@@ -3369,7 +3360,6 @@ LRESULT CALLBACK TabStripWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_tab_moved = false;
             g_tab_dragging = false;
             g_tab_down_x = x;
-            g_tab_down_y = y;
             g_tab_down_slot = TabNearestSlotLocal(x);
             g_tab_pointer_x = (float)x;
             if (g_tab_down_slot == g_cur_tab)
@@ -3390,7 +3380,7 @@ LRESULT CALLBACK TabStripWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             if (!g_tab_pressed)
                 return 0;
-            const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            const int x = GET_X_LPARAM(lp);
             const bool was_dragging = g_tab_dragging;
             g_tab_pressed = false;
             g_tab_dragging = false;
@@ -3515,12 +3505,6 @@ bool ReadTextField(HWND hDlg, HWND edit, const wchar_t* label, size_t maxlen, st
     return true;
 }
 
-bool ReadColorField(HWND, int dev, int slot, COLORREF& out)
-{
-    out = g_chip_color[dev * kColorCount + slot];
-    return true;
-}
-
 bool ReadAdvancedFields(HWND hDlg)
 {
     RefreshConfig r;
@@ -3591,8 +3575,7 @@ bool ReadAdvancedFields(HWND hDlg)
             return false;
         }
         for (int i = 0; i < kColorCount; ++i)
-            if (!ReadColorField(hDlg, dev, i, s.*kColorMembers[i]))
-                return false;
+            s.*kColorMembers[i] = g_chip_color[dev * kColorCount + i];
         if (!ReadTextField(hDlg, GetDlgItem(hDlg, IDC_NOREAD0 + dev), kNoReadLabel, kNoReadMax, s.no_read))
             return false;
     }
@@ -4882,7 +4865,6 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_theme_pressed = false;
         g_theme_moved = false;
         g_theme_keyboard_focus = false;
-        g_theme_down_slot = -1;
         g_theme_pill_pos = g_theme_lens_swell = g_theme_pointer_x = 0.0f;
         g_theme_seg = nullptr;
         g_theme_hover = -1;
@@ -6081,7 +6063,6 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
     g_theme_moved = false;
     g_theme_keyboard_focus = false;
     g_theme_hover = -1;
-    g_theme_down_slot = -1;
     g_theme_pill_pos = (float)g_theme_mode;
     g_theme_lens_swell = 0.0f;
     g_theme_pointer_x = 0.0f;
