@@ -1,7 +1,9 @@
 #include "BatteryDraw.h"
 #include <gdiplus.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <mutex>
 #include <string>
@@ -367,6 +369,116 @@ Gdiplus::Color GpColor(COLORREF c)
     return Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c));
 }
 
+// TrafficMonitor 开启 Direct2D 时，插件拿到的 HDC 是 32bpp DIB，宿主把自绘结果作为
+// 纹理按 SrcBlend=SRC_ALPHA / DestBlend=INV_DEST_ALPHA 合成到清空的目标上。
+// GDI+ 抗锯齿边缘本身已经输出了预乘 alpha，宿主再乘一次 alpha，细圆环边缘被压暗、
+// 发硬，看起来就是一圈锯齿。判断宿主是否为 D2D 模式：读宿主 exe 同目录 config.ini
+// 的 [task_bar] disable_d2d（false/0 即开启 D2D）。缓存并每秒刷新一次以跟随设置变化。
+bool HostUsesD2D()
+{
+    static ULONGLONG last_check = 0;
+    static bool cached = false;
+    const ULONGLONG now = GetTickCount64();
+    if (last_check && now - last_check < 1000)
+        return cached;
+    last_check = now;
+    wchar_t path[MAX_PATH] = {};
+    DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return cached = false;
+    wchar_t* slash = wcsrchr(path, L'\\');
+    if (!slash)
+        return cached = false;
+    slash[1] = 0;
+    wcscat_s(path, L"config.ini");
+    wchar_t val[32] = {};
+    GetPrivateProfileStringW(L"task_bar", L"disable_d2d", L"1", val, 32, path);
+    cached = (_wcsicmp(val, L"false") == 0 || wcscmp(val, L"0") == 0);
+    return cached;
+}
+
+// 把一段 GDI+ 抗锯齿绘制先画到透明 32bpp 离屏 DIB，再反预乘 alpha 后按目标 DIB
+// 坐标直接写回。GDI 模式或目标不是 32bpp DIB 时返回 false，由调用方原样直画。
+template <class Fn>
+bool DrawAaUnpremultiplied(HDC target, int bx, int by, int bw, int bh, Fn&& fn)
+{
+    if (!HostUsesD2D() || bw <= 0 || bh <= 0)
+        return false;
+    HBITMAP tbmp = (HBITMAP)GetCurrentObject(target, OBJ_BITMAP);
+    DIBSECTION tds{};
+    if (!tbmp || GetObjectW(tbmp, sizeof(tds), &tds) != sizeof(DIBSECTION) ||
+        !tds.dsBm.bmBits || tds.dsBm.bmBitsPixel != 32)
+        return false;
+    const int tw = tds.dsBm.bmWidth;
+    const int th = tds.dsBm.bmHeight;
+    const int l = (std::max)(0, bx);
+    const int t = (std::max)(0, by);
+    const int r = (std::min)(tw, bx + bw);
+    const int b = (std::min)(th, by + bh);
+    if (l >= r || t >= b)
+        return true; // 完全在目标外：已处理，不再直画
+    const int cw = r - l, ch = b - t;
+
+    HDC mem = CreateCompatibleDC(nullptr);
+    if (!mem)
+        return false;
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = cw;
+    bmi.bmiHeader.biHeight = -ch;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP obmp = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!obmp || !bits)
+    {
+        if (obmp) DeleteObject(obmp);
+        DeleteDC(mem);
+        return false;
+    }
+    memset(bits, 0, (size_t)cw * (size_t)ch * 4);
+    HGDIOBJ old = SelectObject(mem, obmp);
+    fn(mem, l, t);
+    GdiFlush();
+    SelectObject(mem, old);
+
+    const BYTE* src = (const BYTE*)bits;
+    const int stride = tds.dsBm.bmWidthBytes;
+    const bool bottom_up = tds.dsBmih.biHeight > 0;
+    BYTE* base = (BYTE*)tds.dsBm.bmBits;
+    for (int y = 0; y < ch; ++y)
+    {
+        const int dy = bottom_up ? (th - 1 - (t + y)) : (t + y);
+        BYTE* dst = base + (size_t)dy * (size_t)stride + (size_t)l * 4;
+        const BYTE* sp = src + (size_t)y * (size_t)cw * 4;
+        for (int x = 0; x < cw; ++x, dst += 4, sp += 4)
+        {
+            const int bb = sp[0], gg = sp[1], rr = sp[2], aa = sp[3];
+            if (aa <= 1)
+                continue; // 全透明边缘：不覆盖目标
+            if (aa < 255)
+            {
+                // 反预乘：GDI+ 在离屏 DIB 上输出的是预乘 RGB
+                dst[0] = (BYTE)(std::min)(255, (bb * 255 + aa / 2) / aa);
+                dst[1] = (BYTE)(std::min)(255, (gg * 255 + aa / 2) / aa);
+                dst[2] = (BYTE)(std::min)(255, (rr * 255 + aa / 2) / aa);
+                dst[3] = (BYTE)aa;
+            }
+            else
+            {
+                dst[0] = (BYTE)bb;
+                dst[1] = (BYTE)gg;
+                dst[2] = (BYTE)rr;
+                dst[3] = 255;
+            }
+        }
+    }
+    DeleteObject(obmp);
+    DeleteDC(mem);
+    return true;
+}
+
 // 闪电用 GDI+ 抗锯齿填充（双行排列的闪电只有十几像素，硬边多边形会糊成一团）
 void DrawBoltAa(HDC dc, int x, int y, int w, int h, COLORREF col)
 {
@@ -379,22 +491,39 @@ void DrawBoltAa(HDC dc, int x, int y, int w, int h, COLORREF col)
         DrawBolt(dc, x, y, w, h, col);
         return;
     }
+    const int pad = 3;
+    const int bx = x - pad, by = y - pad, bw = w + pad * 2, bh = h + pad * 2;
+    auto paint = [&](HDC out, int ox, int oy) {
+        Gdiplus::Graphics g(out);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        Gdiplus::PointF p[7];
+        for (int i = 0; i < 7; ++i)
+        {
+            p[i].X = (Gdiplus::REAL)(x - ox + pts[i][0] * (w - 1));
+            p[i].Y = (Gdiplus::REAL)(y - oy + pts[i][1] * (h - 1));
+        }
+        Gdiplus::SolidBrush br(GpColor(col));
+        g.FillPolygon(&br, p, 7);
+    };
+    if (DrawAaUnpremultiplied(dc, bx, by, bw, bh, paint))
+        return;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
     Gdiplus::PointF p[7];
     for (int i = 0; i < 7; ++i)
     {
         p[i].X = (Gdiplus::REAL)(x + pts[i][0] * (w - 1));
         p[i].Y = (Gdiplus::REAL)(y + pts[i][1] * (h - 1));
     }
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
     Gdiplus::SolidBrush br(GpColor(col));
     g.FillPolygon(&br, p, 7);
 }
 
 // 圆环用 GDI+ 抗锯齿绘制：连续曲率、圆头端点，无锯齿
-void DrawRingGdiplus(HDC dc, int cx, int cy, const RingMetrics& rm,
-                            int percent, bool dark, const DeviceStyle& c)
+void DrawRingGdiplusOn(HDC dc, int cx, int cy, const RingMetrics& rm,
+                       int percent, bool dark, const DeviceStyle& c)
 {
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -418,6 +547,22 @@ void DrawRingGdiplus(HDC dc, int cx, int cy, const RingMetrics& rm,
         else
             g.DrawArc(&arc, x, y, d, d, -90.0f, 3.6f * percent); // -90°=12 点，顺时针
     }
+}
+
+void DrawRingGdiplus(HDC dc, int cx, int cy, const RingMetrics& rm,
+                            int percent, bool dark, const DeviceStyle& c)
+{
+    const int pad = 3;
+    const int bx = cx - rm.dia / 2 - pad;
+    const int by = cy - rm.dia / 2 - pad;
+    const int bw = rm.dia + pad * 2 + 1;
+    const int bh = rm.dia + pad * 2 + 1;
+    auto paint = [&](HDC out, int ox, int oy) {
+        DrawRingGdiplusOn(out, cx - ox, cy - oy, rm, percent, dark, c);
+    };
+    if (DrawAaUnpremultiplied(dc, bx, by, bw, bh, paint))
+        return;
+    DrawRingGdiplusOn(dc, cx, cy, rm, percent, dark, c);
 }
 
 // 电量圆环：淡灰轨道 + 按比例顺时针描弧（从 12 点方向起）

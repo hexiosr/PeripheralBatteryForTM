@@ -5805,6 +5805,11 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
             SendMessageW(ctrl, WM_SETFONT, (WPARAM)g_font_base, TRUE);
             SendMessageW(ctrl, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
                          MAKELPARAM(S(12), S(12)));
+            // 原生 EDIT 是直角矩形窗口，会从圆角胶囊外框的四角露出来（深色模式下尤其明显，
+            // 像四个尖角黑块）。直接给 EDIT 设置胶囊形窗口区域裁掉四角，露出的边角由父窗口
+            // DrawFieldBox 的同色圆角底自然衔接；文字/选区/光标仍由原生控件绘制。
+            if (HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, text_h + 1, text_h, text_h))
+                SetWindowRgn(ctrl, rgn, TRUE);
             // 不子类化 EDIT：文字/选区/光标/背景全部由原生控件绘制，彻底避免自绘闪烁。
         }
         return ctrl;
