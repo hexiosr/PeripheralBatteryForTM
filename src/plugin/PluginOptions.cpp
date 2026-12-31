@@ -104,16 +104,16 @@ bool ResolveDarkUi(int mode)
     return SystemPrefersDarkTheme();
 }
 
-inline COLORREF InkColor() { return g_dark_ui ? RGB(255, 255, 255) : RGB(15, 23, 42); }
-inline COLORREF Ink2Color() { return g_dark_ui ? RGB(255, 255, 255) : RGB(51, 65, 85); }
-inline COLORREF MutedColor() { return g_dark_ui ? RGB(203, 213, 225) : RGB(100, 116, 139); }
-inline COLORREF FaintColor() { return g_dark_ui ? RGB(148, 163, 184) : RGB(148, 163, 184); }
-inline COLORREF AccentColor() { return g_dark_ui ? RGB(96, 165, 250) : RGB(37, 99, 235); }
-inline COLORREF AccentDarkColor() { return g_dark_ui ? RGB(255, 255, 255) : RGB(29, 78, 216); }
-inline COLORREF InputBorderColor() { return g_dark_ui ? RGB(58, 75, 104) : RGB(221, 224, 241); }
-inline COLORREF FieldFillColor() { return g_dark_ui ? RGB(36, 44, 64) : RGB(246, 248, 255); }
-inline COLORREF DialogBgColor() { return g_dark_ui ? RGB(7, 11, 22) : RGB(243, 246, 251); }
-inline COLORREF WarmColor() { return g_dark_ui ? RGB(251, 191, 36) : RGB(180, 83, 9); }
+inline COLORREF InkColor() { return g_dark_ui ? RGB(230, 236, 249) : RGB(17, 24, 39); }
+inline COLORREF Ink2Color() { return g_dark_ui ? RGB(214, 222, 238) : RGB(31, 41, 55); }
+inline COLORREF MutedColor() { return g_dark_ui ? RGB(152, 166, 189) : RGB(107, 114, 128); }
+inline COLORREF FaintColor() { return g_dark_ui ? RGB(112, 120, 138) : RGB(148, 155, 166); }
+inline COLORREF AccentColor() { return g_dark_ui ? RGB(125, 179, 255) : RGB(37, 99, 235); }
+inline COLORREF AccentDarkColor() { return g_dark_ui ? RGB(211, 227, 253) : RGB(4, 30, 73); }
+inline COLORREF InputBorderColor() { return g_dark_ui ? RGB(68, 71, 79) : RGB(196, 198, 208); }
+inline COLORREF FieldFillColor() { return g_dark_ui ? RGB(34, 42, 58) : RGB(244, 247, 252); }
+inline COLORREF DialogBgColor() { return g_dark_ui ? RGB(18, 23, 49) : RGB(230, 224, 234); }
+inline COLORREF WarmColor() { return g_dark_ui ? RGB(255, 226, 169) : RGB(122, 89, 0); }
 #define kInk InkColor()
 #define kInk2 Ink2Color()
 #define kMuted MutedColor()
@@ -568,9 +568,8 @@ void FillGlassBlob(Gdiplus::Graphics& g, float cx, float cy, float rx, float ry,
     g.FillPath(&br, &path);
 }
 
-// 玻璃卡片：半透明白渐变（透出后面的色团）+ 柔和大投影 + 亮白高光边 + 底部厚度暗边。
-// 更接近 Liquid Glass 的透镜质感：边缘有一圈很亮的折射高光，底部压一条淡内阴影，
-// 让玻璃看起来有厚度，而不是一张半透明纯白纸片。
+// M3 毛玻璃主卡片：柔和渐变底上的一层半透明白色磨砂玻璃（AnimalsFish 风格）。
+// 柔和投影 + 半透明渐变填充 + 细白描边 + 顶部内高光，不再有液态玻璃的折光色边和厚度暗边。
 void DrawCard(Gdiplus::Graphics& g, int x, int y, int w, int h, int radius, bool shadow)
 {
     Gdiplus::GraphicsPath path;
@@ -578,57 +577,40 @@ void DrawCard(Gdiplus::Graphics& g, int x, int y, int w, int h, int radius, bool
     const bool dk = g_dark_ui;
     if (shadow)
     {
-        // 多层递减的柔和投影，模拟玻璃浮在流动背景上
-        const Gdiplus::Color s1 = dk ? Gdiplus::Color(24, 0, 0, 0) : Gdiplus::Color(8, 26, 38, 78);
-        const Gdiplus::Color s2 = dk ? Gdiplus::Color(32, 0, 0, 0) : Gdiplus::Color(12, 26, 38, 78);
-        const Gdiplus::Color s3 = dk ? Gdiplus::Color(38, 0, 0, 0) : Gdiplus::Color(12, 26, 38, 78);
-        FillRoundRect(g, (float)x - S(2), (float)y + S(8), (float)w + S(4), (float)h + S(2),
-                      (float)radius + S(2), s1);
-        FillRoundRect(g, (float)x - S(1), (float)y + S(4), (float)w + S(2), (float)h + S(1),
-                      (float)radius + S(1), s2);
+        // 0 10px 30px rgba(70,84,130,.15)：用几层递减的圆角投影模拟柔和扩散
+        const Gdiplus::Color s1 = dk ? Gdiplus::Color(18, 0, 0, 0) : Gdiplus::Color(12, 70, 84, 130);
+        const Gdiplus::Color s2 = dk ? Gdiplus::Color(26, 0, 0, 0) : Gdiplus::Color(16, 70, 84, 130);
+        const Gdiplus::Color s3 = dk ? Gdiplus::Color(34, 0, 0, 0) : Gdiplus::Color(20, 70, 84, 130);
+        const Gdiplus::Color s4 = dk ? Gdiplus::Color(30, 0, 0, 0) : Gdiplus::Color(18, 70, 84, 130);
+        FillRoundRect(g, (float)x - S(3), (float)y + S(8), (float)w + S(6), (float)h + S(2),
+                      (float)radius + S(3), s1);
+        FillRoundRect(g, (float)x - S(2), (float)y + S(6), (float)w + S(4), (float)h + S(1),
+                      (float)radius + S(2), s2);
+        FillRoundRect(g, (float)x - S(1), (float)y + S(4), (float)w + S(2), (float)h,
+                      (float)radius + S(1), s3);
         FillRoundRect(g, (float)x, (float)y + S(2), (float)w, (float)h,
-                      (float)radius, s3);
+                      (float)radius, s4);
     }
     Gdiplus::LinearGradientBrush fill(
         Gdiplus::RectF((float)x, (float)y, (float)w, (float)h),
-        dk ? Gdiplus::Color(150, 30, 40, 70) : Gdiplus::Color(132, 255, 255, 255),
-        dk ? Gdiplus::Color(108, 18, 26, 48) : Gdiplus::Color(70, 255, 255, 255), 90.0f);
+        dk ? Gdiplus::Color(163, 27, 37, 61) : Gdiplus::Color(153, 255, 255, 255),
+        dk ? Gdiplus::Color(122, 14, 20, 36) : Gdiplus::Color(87, 255, 255, 255), 148.0f);
     g.FillPath(&fill, &path);
 
-    // 顶部高光 + 底部厚度暗边（靠卡片圆角裁剪）
+    // 顶部一条极淡的内高光（inset 0 1px 0 rgba(255,255,255,.75)）
     g.SetClip(&path);
-    Gdiplus::LinearGradientBrush gloss_br(
-        Gdiplus::RectF((float)x, (float)y, (float)w, (float)h * 0.48f),
-        dk ? Gdiplus::Color(34, 255, 255, 255) : Gdiplus::Color(88, 255, 255, 255),
-        Gdiplus::Color(0, 255, 255, 255), 90.0f);
-    g.FillRectangle(&gloss_br, (float)x, (float)y, (float)w, (float)h * 0.48f);
-    const float shade_y = (float)y + (float)h * 0.72f;
-    Gdiplus::LinearGradientBrush shade_br(
-        Gdiplus::RectF((float)x, shade_y, (float)w, (float)h * 0.28f),
-        Gdiplus::Color(0, 18, 34, 72),
-        dk ? Gdiplus::Color(48, 0, 0, 0) : Gdiplus::Color(22, 18, 34, 72), 90.0f);
-    g.FillRectangle(&shade_br, (float)x, shade_y, (float)w, (float)h * 0.28f);
+    Gdiplus::Pen top_hl(dk ? Gdiplus::Color(30, 255, 255, 255) : Gdiplus::Color(170, 255, 255, 255),
+                        (Gdiplus::REAL)S(1));
+    g.DrawLine(&top_hl, (float)x + (float)radius, (float)y + 1.2f,
+               (float)(x + w - radius), (float)y + 1.2f);
     g.ResetClip();
 
-    // 外层亮白折射高光边 + 内侧很淡的冷色细边 + 极淡的青粉色散边
-    Gdiplus::Pen light(dk ? Gdiplus::Color(126, 255, 255, 255) : Gdiplus::Color(242, 255, 255, 255), 1.4f);
-    StrokeRoundRect(g, (float)x + 0.7f, (float)y + 0.7f,
-                    (float)w - 1.4f, (float)h - 1.4f, (float)radius, light);
-    {
-        Gdiplus::LinearGradientBrush fringe(
-            Gdiplus::RectF((float)x, (float)y, (float)w, (float)h),
-            dk ? Gdiplus::Color(76, 92, 198, 255) : Gdiplus::Color(44, 82, 196, 255),
-            dk ? Gdiplus::Color(62, 255, 122, 198) : Gdiplus::Color(34, 255, 122, 198), 35.0f);
-        Gdiplus::Pen fpen(&fringe, 1.8f);
-        StrokeRoundRect(g, (float)x + 1.9f, (float)y + 1.9f,
-                        (float)w - 3.8f, (float)h - 3.8f, (float)radius - 1.4f, fpen);
-    }
-    Gdiplus::Pen cool(dk ? Gdiplus::Color(30, 150, 190, 255) : Gdiplus::Color(30, 84, 120, 190), 1.0f);
-    StrokeRoundRect(g, (float)x + 1.4f, (float)y + 1.4f,
-                    (float)w - 2.8f, (float)h - 2.8f, (float)radius - 1.0f, cool);
+    Gdiplus::Pen border(dk ? Gdiplus::Color(33, 255, 255, 255) : Gdiplus::Color(158, 255, 255, 255), 1.2f);
+    StrokeRoundRect(g, (float)x + 0.6f, (float)y + 0.6f,
+                    (float)w - 1.2f, (float)h - 1.2f, (float)radius - 0.6f, border);
 }
 
-// 玻璃子卡片：更通透的一层磨砂玻璃，带白色高光边、顶部反光和底部厚度暗边。
+// M3 磨砂子卡片：卡片内的条目容器（item-bg），135° 白色半透明渐变 + 细白边，无高光边。
 void DrawSubCard(Gdiplus::Graphics& g, int x, int y, int w, int h, int radius)
 {
     Gdiplus::GraphicsPath path;
@@ -636,76 +618,40 @@ void DrawSubCard(Gdiplus::Graphics& g, int x, int y, int w, int h, int radius)
     const bool dk = g_dark_ui;
     Gdiplus::LinearGradientBrush fill(
         Gdiplus::RectF((float)x, (float)y, (float)w, (float)h),
-        dk ? Gdiplus::Color(42, 255, 255, 255) : Gdiplus::Color(68, 255, 255, 255),
-        dk ? Gdiplus::Color(16, 255, 255, 255) : Gdiplus::Color(28, 255, 255, 255), 90.0f);
+        dk ? Gdiplus::Color(24, 255, 255, 255) : Gdiplus::Color(168, 255, 255, 255),
+        dk ? Gdiplus::Color(9, 255, 255, 255) : Gdiplus::Color(97, 255, 255, 255), 135.0f);
     g.FillPath(&fill, &path);
 
-    g.SetClip(&path);
-    Gdiplus::LinearGradientBrush gloss_br(
-        Gdiplus::RectF((float)x, (float)y, (float)w, (float)h * 0.42f),
-        dk ? Gdiplus::Color(22, 255, 255, 255) : Gdiplus::Color(44, 255, 255, 255),
-        Gdiplus::Color(0, 255, 255, 255), 90.0f);
-    g.FillRectangle(&gloss_br, (float)x, (float)y, (float)w, (float)h * 0.42f);
-    const float shade_y = (float)y + (float)h * 0.74f;
-    Gdiplus::LinearGradientBrush shade_br(
-        Gdiplus::RectF((float)x, shade_y, (float)w, (float)h * 0.26f),
-        Gdiplus::Color(0, 18, 34, 72),
-        dk ? Gdiplus::Color(34, 0, 0, 0) : Gdiplus::Color(15, 18, 34, 72), 90.0f);
-    g.FillRectangle(&shade_br, (float)x, shade_y, (float)w, (float)h * 0.26f);
-    g.ResetClip();
-
-    Gdiplus::Pen pen(dk ? Gdiplus::Color(84, 255, 255, 255) : Gdiplus::Color(198, 255, 255, 255), 1.1f);
-    StrokeRoundRect(g, (float)x + 0.55f, (float)y + 0.55f, (float)w - 1.1f, (float)h - 1.1f,
-                    (float)radius, pen);
-    Gdiplus::Pen inner(dk ? Gdiplus::Color(42, 0, 0, 0) : Gdiplus::Color(25, 84, 120, 180), 1.0f);
-    StrokeRoundRect(g, (float)x + 1.3f, (float)y + 1.3f, (float)w - 2.6f, (float)h - 2.6f,
-                    (float)radius - 1.0f, inner);
+    Gdiplus::Pen pen(dk ? Gdiplus::Color(29, 255, 255, 255) : Gdiplus::Color(173, 255, 255, 255), 1.0f);
+    StrokeRoundRect(g, (float)x + 0.5f, (float)y + 0.5f, (float)w - 1.0f, (float)h - 1.0f,
+                    (float)radius - 0.5f, pen);
 }
 
-// 彩色玻璃小方块：设备/板载编号徽标用的着色玻璃，比实心色块更通透且有高光边。
+// M3 色调徽标：圆形 tonal container + 单色描边，去掉液态玻璃高光与底部暗边。
 void DrawGlassTile(Gdiplus::Graphics& g, float x, float y, float size, COLORREF soft, COLORREF strong)
 {
-    // 圆形玻璃徽标：和胶囊输入框、胶囊开关保持同一套圆润语言
     const float r = size * 0.5f;
-    Gdiplus::Color top, bot;
+    Gdiplus::GraphicsPath path;
+    AddRoundRect(path, Gdiplus::RectF(x, y, size, size), r);
+    Gdiplus::Color fill;
+    Gdiplus::Color rim;
     if (g_dark_ui)
     {
-        // 深色模式：用强调色染一块深沉的通透色玻璃，避免浅色色块在深色界面上刺眼。
-        const COLORREF ctop = MixColor(RGB(16, 24, 42), strong, 0.62f);
-        const COLORREF cbot = MixColor(RGB(10, 16, 30), strong, 0.42f);
-        top = Gdiplus::Color(224, GetRValue(ctop), GetGValue(ctop), GetBValue(ctop));
-        bot = Gdiplus::Color(204, GetRValue(cbot), GetGValue(cbot), GetBValue(cbot));
+        const COLORREF c = MixColor(RGB(16, 24, 42), strong, 0.50f);
+        fill = Gdiplus::Color(235, GetRValue(c), GetGValue(c), GetBValue(c));
+        const COLORREF e = MixColor(RGB(16, 24, 42), strong, 0.85f);
+        rim = Gdiplus::Color(120, GetRValue(e), GetGValue(e), GetBValue(e));
     }
     else
     {
-        auto lift = [](int ch, int add) { return (std::min)(255, ch + add); };
-        const COLORREF base = soft;
-        top = Gdiplus::Color(246, (BYTE)lift(GetRValue(base), 34), (BYTE)lift(GetGValue(base), 34),
-                             (BYTE)lift(GetBValue(base), 34));
-        bot = Gdiplus::Color(214, (BYTE)lift(GetRValue(base), 8), (BYTE)lift(GetGValue(base), 8),
-                             (BYTE)lift(GetBValue(base), 8));
+        fill = Gdiplus::Color(240, GetRValue(soft), GetGValue(soft), GetBValue(soft));
+        const COLORREF e = MixColor(soft, strong, 0.28f);
+        rim = Gdiplus::Color(120, GetRValue(e), GetGValue(e), GetBValue(e));
     }
-    Gdiplus::GraphicsPath path;
-    AddRoundRect(path, Gdiplus::RectF(x, y, size, size), r);
-    Gdiplus::LinearGradientBrush fill(Gdiplus::RectF(x, y, size, size), top, bot, 90.0f);
-    g.FillPath(&fill, &path);
-
-    g.SetClip(&path);
-    Gdiplus::LinearGradientBrush gloss(
-        Gdiplus::RectF(x, y, size, size * 0.5f),
-        Gdiplus::Color(g_dark_ui ? 50 : 96, 255, 255, 255),
-        Gdiplus::Color(0, 255, 255, 255), 90.0f);
-    g.FillRectangle(&gloss, x, y, size, size * 0.5f);
-    Gdiplus::LinearGradientBrush shade(
-        Gdiplus::RectF(x, y + size * 0.76f, size, size * 0.24f),
-        Gdiplus::Color(0, 20, 40, 80), Gdiplus::Color(g_dark_ui ? 42 : 24, 0, 0, 0), 90.0f);
-    g.FillRectangle(&shade, x, y + size * 0.76f, size, size * 0.24f);
-    g.ResetClip();
-
-    Gdiplus::Pen rim(Gdiplus::Color(g_dark_ui ? 112 : 228, 255, 255, 255), 1.1f);
-    StrokeRoundRect(g, x + 0.55f, y + 0.55f, size - 1.1f, size - 1.1f, r, rim);
-    Gdiplus::Pen cool(g_dark_ui ? Gdiplus::Color(36, 0, 0, 0) : Gdiplus::Color(34, 60, 90, 150), 1.0f);
-    StrokeRoundRect(g, x + 1.25f, y + 1.25f, size - 2.5f, size - 2.5f, r - 0.7f, cool);
+    Gdiplus::SolidBrush b(fill);
+    g.FillPath(&b, &path);
+    Gdiplus::Pen pen(rim, 1.0f);
+    g.DrawPath(&pen, &path);
 }
 
 // 对话框底层与子控件铺底（定义在后面，供 DrawTabButton 等提前调用）
@@ -758,28 +704,34 @@ float TabDragPosLocal(int x)
     return raw;
 }
 
-// 静止滑块：对齐参考库 GlassTabs，干净的纯白 / 中性深灰胶囊 + 轻投影。
-// 不使用半透明分层渐变，避免 GDI+ 渐变边界在滑块中间留下横向亮线。
+// M3 分段按钮（segmented button）选中段：轻微抬起的磨砂胶囊。
+// 对齐 AnimalsFish 的 segment-active：0 2px 7px rgba(60,80,140,.20) + 顶部内高光，
+// 浅色为 #f8fafd→#eaf0f8 垂直渐变，深色为半透明蓝灰渐变。
 void DrawTabFlatPill(Gdiplus::Graphics& g, float x, float y, float w, float h, float r, bool dk)
 {
-    // 轻投影：接触影 + 柔散影
-    FillRoundRect(g, x - 0.5f, y + 2.6f, w + 1.0f, h, r,
-                  Gdiplus::Color(dk ? 26 : 12, 0, 0, 0));
+    if (w <= 0.0f || h <= 0.0f)
+        return;
+    FillRoundRect(g, x + 0.5f, y + 2.4f, w - 1.0f, h, r,
+                  dk ? Gdiplus::Color(46, 0, 0, 0) : Gdiplus::Color(26, 60, 80, 140));
     FillRoundRect(g, x, y + 1.2f, w, h, r,
-                  Gdiplus::Color(dk ? 58 : 26, dk ? 0 : 15, dk ? 0 : 23, dk ? 0 : 42));
+                  dk ? Gdiplus::Color(54, 0, 0, 0) : Gdiplus::Color(34, 60, 80, 140));
 
     Gdiplus::GraphicsPath pp;
     AddRoundRect(pp, Gdiplus::RectF(x, y, w, h), r);
-    Gdiplus::SolidBrush body(dk ? Gdiplus::Color(252, 68, 72, 84)
-                                : Gdiplus::Color(255, 255, 255, 255));
+    Gdiplus::LinearGradientBrush body(
+        Gdiplus::RectF(x, y, w, h),
+        dk ? Gdiplus::Color(140, 96, 130, 205) : Gdiplus::Color(255, 248, 250, 253),
+        dk ? Gdiplus::Color(115, 54, 82, 143) : Gdiplus::Color(255, 234, 240, 248), 90.0f);
     g.FillPath(&body, &pp);
 
-    // 极淡的内描边让胶囊边缘干净，不再叠任何渐变高光。
-    Gdiplus::Pen inner(dk ? Gdiplus::Color(40, 0, 0, 0) : Gdiplus::Color(24, 76, 110, 165), 1.0f);
-    Gdiplus::GraphicsPath ip;
-    AddRoundRect(ip, Gdiplus::RectF(x + 1.2f, y + 1.2f, w - 2.4f, h - 2.4f),
-                 (std::max)(0.0f, r - 1.2f));
-    g.DrawPath(&inner, &ip);
+    g.SetClip(&pp);
+    Gdiplus::Pen top_hl(dk ? Gdiplus::Color(38, 255, 255, 255) : Gdiplus::Color(220, 255, 255, 255),
+                        (Gdiplus::REAL)S(1));
+    g.DrawLine(&top_hl, x + r, y + 1.0f, x + w - r, y + 1.0f);
+    g.ResetClip();
+
+    Gdiplus::Pen edge(dk ? Gdiplus::Color(46, 255, 255, 255) : Gdiplus::Color(150, 255, 255, 255), 1.0f);
+    StrokeRoundRect(g, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, (std::max)(0.0f, r - 0.5f), edge);
 }
 
 // 截取当前 HDC 已绘制的像素（24bpp 自顶向下），供透镜做真实折射采样。
@@ -938,84 +890,49 @@ void PaintTabStrip(HDC hdc, HWND ctl)
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
-        // ---- 轨道：对齐参考库的干净半透明中性胶囊（纯色填充 + 细边，不再叠多层渐变）----
+        // ---- M3 分段轨道：半透明磨砂胶囊 + 细白描边 ----
         {
             Gdiplus::GraphicsPath tp;
             AddRoundRect(tp, Gdiplus::RectF(tx, ty, tw, th), r);
-            Gdiplus::SolidBrush tb(dk ? Gdiplus::Color(22, 255, 255, 255)
-                                      : Gdiplus::Color(16, 15, 23, 42));
+            Gdiplus::SolidBrush tb(dk ? Gdiplus::Color(15, 255, 255, 255)
+                                      : Gdiplus::Color(76, 255, 255, 255));
             g.FillPath(&tb, &tp);
-            Gdiplus::Pen edge(dk ? Gdiplus::Color(34, 255, 255, 255)
-                                 : Gdiplus::Color(26, 255, 255, 255), 1.0f);
+            Gdiplus::Pen edge(dk ? Gdiplus::Color(31, 255, 255, 255)
+                                 : Gdiplus::Color(158, 255, 255, 255), 1.0f);
             Gdiplus::GraphicsPath ep;
-            AddRoundRect(ep, Gdiplus::RectF(tx + 0.6f, ty + 0.6f, tw - 1.2f, th - 1.2f),
-                         (std::max)(0.0f, r - 0.6f));
+            AddRoundRect(ep, Gdiplus::RectF(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f),
+                         (std::max)(0.0f, r - 0.5f));
             g.DrawPath(&edge, &ep);
         }
 
-        // ---- 滑块 / 活动透镜几何 ----
+        // ---- 选中段：跟随切换动画的 M3 抬升胶囊（不再有透镜鼓起/折射）----
         float lensX = 0.0f, lensY = 0.0f, lensW = 0.0f, lensH = 0.0f;
         const float baseW = TabBasePillW();
         const float baseH = TabBasePillH();
         const float pos = g_tab_pill_pos;
         const float cx = tx + (float)L.tab_inset + baseW * 0.5f + pos * (float)btn_w;
         const float cy = ty + th * 0.5f;
-        const float swell = (std::max)(0.0f, (std::min)(1.10f, g_tab_lens_swell));
-
-        if (g_tab_lens_active)
-        {
-            lensW = baseW * (1.0f + 0.12f * swell);
-            lensH = baseH * (1.0f + 0.35f * swell);
-        }
-        else
-        {
-            lensW = baseW;
-            lensH = baseH;
-        }
+        lensW = baseW;
+        lensH = baseH;
         lensX = cx - lensW * 0.5f;
         lensY = cy - lensH * 0.5f;
-
-        // 静止状态先画瓷白滑块，文字压在上面；活动透镜则先画文字，再折射到透镜里
-        if (!g_tab_lens_active)
-            DrawTabFlatPill(g, lensX, lensY, lensW, lensH, baseH * 0.5f, dk);
+        DrawTabFlatPill(g, lensX, lensY, lensW, lensH, baseH * 0.5f, dk);
 
         // ---- 页签文字 ----
         const wchar_t* caps[3] = { L"外观", L"刷新策略", L"板载配置" };
-        const COLORREF ink = dk ? RGB(255, 255, 255) : RGB(23, 23, 23);
-        const COLORREF muted = dk ? RGB(160, 160, 166) : RGB(115, 115, 115);
+        const COLORREF ink = dk ? RGB(230, 236, 249) : RGB(17, 24, 39);
+        const COLORREF muted = dk ? RGB(152, 166, 189) : RGB(107, 114, 128);
         for (int i = 0; i < n; ++i)
         {
-            const float slot_cx = tx + (float)btn_w * (float)i + (float)btn_w * 0.5f;
-            const int text_w = MeasureText(hdc, g_font_section, caps[i]);
-            bool lit = false;
-            if (g_tab_lens_active)
-            {
-                const float l0 = (float)slot_cx - (float)text_w * 0.5f;
-                const float l1 = (float)slot_cx + (float)text_w * 0.5f;
-                const float overlap = (std::min)(lensX + lensW, l1) - (std::max)(lensX, l0);
-                lit = overlap > (float)text_w * 0.45f;
-            }
-            else
-            {
-                lit = (i == g_cur_tab) || (!g_tab_pressed && i == g_tab_hover);
-            }
-            const COLORREF col = lit ? ink : muted;
-            DrawTextIn(hdc, g_font_section, col,
+            const bool sel = (i == g_cur_tab);
+            const bool hov = (!g_tab_pressed && i == g_tab_hover && !sel);
+            const COLORREF col = sel ? ink : (hov ? (dk ? RGB(214, 222, 238) : RGB(31, 41, 55)) : muted);
+            DrawTextIn(hdc, sel ? g_font_section : g_font_base, col,
                        tx_i + btn_w * i, ty_i, btn_w, th_i,
                        caps[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
-        // ---- 活动透镜：截取刚画好的轨道与文字，放大折射进透镜 ----
-        if (g_tab_lens_active)
-        {
-            g.Flush(Gdiplus::FlushIntentionSync);
-            HdcSnapshot24 snap;
-            if (CaptureHdc24(hdc, 0, 0, cr.right - cr.left, cr.bottom - cr.top, snap))
-                DrawTabGlassLens(g, snap, lensX, lensY, lensW, lensH, lensH * 0.5f, swell,
-                                 g_tab_dragging ? g_tab_pointer_x : -1.0f, dk);
-        }
-
-        // 键盘聚焦时的焦点环（鼠标点击不显示）
+        // 键盘聚焦时的 M3 焦点环（鼠标点击不显示）
         if (g_tab_keyboard_focus && GetFocus() == ctl)
         {
             const int cur = (std::min)((std::max)(g_cur_tab, 0), n - 1);
@@ -1048,22 +965,12 @@ void PaintThemeSeg(HDC hdc, HWND ctl)
 
     const bool dk = g_dark_ui;
     const int sel = (std::min)((std::max)(g_theme_mode, 0), 2);
-    const int inset = S(3);
     const float slot_w = (float)W / 3.0f;
-    const float base_w = slot_w - (float)inset * 2.0f;
-    const float base_h = (float)H - (float)inset * 2.0f;
+    const float base_w = slot_w - (float)S(4);
+    const float base_h = (float)H - (float)S(4);
     const float pos = g_theme_pill_pos;
-    const float cx = slot_w * (pos + 0.5f);
-    const float cy = (float)H * 0.5f;
-    const float swell = (std::max)(0.0f, (std::min)(1.10f, g_theme_lens_swell));
-    float lens_w = base_w, lens_h = base_h;
-    if (g_theme_lens_active)
-    {
-        lens_w = base_w * (1.0f + 0.12f * swell);
-        lens_h = base_h * (1.0f + 0.35f * swell);
-    }
-    const float lens_x = cx - lens_w * 0.5f;
-    const float lens_y = cy - lens_h * 0.5f;
+    const float lens_x = slot_w * pos + (float)S(2);
+    const float lens_y = (float)S(2);
 
     if (GdiplusToken())
     {
@@ -1073,67 +980,46 @@ void PaintThemeSeg(HDC hdc, HWND ctl)
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
         const float r = (float)H * 0.5f;
+        // M3 分段轨道：半透明磨砂胶囊 + 细白描边
         Gdiplus::GraphicsPath tp;
         AddRoundRect(tp, Gdiplus::RectF(0.0f, 0.0f, (float)W, (float)H), r);
-        Gdiplus::SolidBrush tb(dk ? Gdiplus::Color(22, 255, 255, 255)
-                                  : Gdiplus::Color(16, 15, 23, 42));
+        Gdiplus::SolidBrush tb(dk ? Gdiplus::Color(15, 255, 255, 255)
+                                  : Gdiplus::Color(76, 255, 255, 255));
         g.FillPath(&tb, &tp);
-        Gdiplus::Pen edge(dk ? Gdiplus::Color(34, 255, 255, 255)
-                             : Gdiplus::Color(26, 255, 255, 255), 1.0f);
+        Gdiplus::Pen edge(dk ? Gdiplus::Color(31, 255, 255, 255)
+                             : Gdiplus::Color(158, 255, 255, 255), 1.0f);
         Gdiplus::GraphicsPath ep;
-        AddRoundRect(ep, Gdiplus::RectF(0.6f, 0.6f, (float)W - 1.2f, (float)H - 1.2f),
-                     (std::max)(0.0f, r - 0.6f));
+        AddRoundRect(ep, Gdiplus::RectF(0.5f, 0.5f, (float)W - 1.0f, (float)H - 1.0f),
+                     (std::max)(0.0f, r - 0.5f));
         g.DrawPath(&edge, &ep);
 
-        // 静止时是和页签相同的瓷白 / 深灰胶囊；按压、拖动、切换时换成玻璃透镜。
-        if (!g_theme_lens_active && base_w > 0.0f && base_h > 0.0f)
-            DrawTabFlatPill(g, lens_x, lens_y, lens_w, lens_h, base_h * 0.5f, dk);
+        // 选中段：跟随切换动画的 M3 抬升胶囊（恒为平实胶囊，不再鼓起/折射）
+        if (base_w > 0.0f && base_h > 0.0f)
+            DrawTabFlatPill(g, lens_x, lens_y, base_w, base_h, base_h * 0.5f, dk);
 
-        const COLORREF ink = dk ? RGB(255, 255, 255) : RGB(23, 23, 23);
-        const COLORREF muted = dk ? RGB(160, 160, 166) : RGB(115, 115, 115);
+        const COLORREF ink = dk ? RGB(230, 236, 249) : RGB(17, 24, 39);
+        const COLORREF muted = dk ? RGB(152, 166, 189) : RGB(107, 114, 128);
         for (int i = 0; i < 3; ++i)
         {
-            const float slot_cx = slot_w * ((float)i + 0.5f);
-            const int text_w = MeasureText(hdc, g_font_base, kThemeSegLabels[i]);
-            bool lit = false;
-            if (g_theme_lens_active)
-            {
-                const float l0 = slot_cx - (float)text_w * 0.5f;
-                const float l1 = slot_cx + (float)text_w * 0.5f;
-                const float overlap = (std::min)(lens_x + lens_w, l1) -
-                                      (std::max)(lens_x, l0);
-                lit = overlap > (float)text_w * 0.45f;
-            }
-            else
-            {
-                lit = (i == sel) || (!g_theme_pressed && i == g_theme_hover);
-            }
-            DrawTextIn(hdc, g_font_base, lit ? ink : muted,
+            const bool active = (i == sel);
+            const bool hov = (!g_theme_pressed && i == g_theme_hover && !active);
+            const COLORREF col = active ? ink : (hov ? (dk ? RGB(214, 222, 238) : RGB(31, 41, 55)) : muted);
+            DrawTextIn(hdc, active ? g_font_section : g_font_base, col,
                        (int)(slot_w * (float)i), 0, (int)slot_w, H,
                        kThemeSegLabels[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        if (g_theme_lens_active)
-        {
-            g.Flush(Gdiplus::FlushIntentionSync);
-            HdcSnapshot24 snap;
-            if (CaptureHdc24(hdc, 0, 0, W, H, snap))
-                DrawTabGlassLens(g, snap, lens_x, lens_y, lens_w, lens_h,
-                                 lens_h * 0.5f, swell,
-                                 g_theme_dragging ? g_theme_pointer_x : -1.0f, dk);
         }
 
         if (g_theme_keyboard_focus && GetFocus() == ctl &&
             base_w > 0.0f && base_h > 0.0f)
         {
-            const float fx = slot_w * (float)sel + (float)inset;
-            const float fy = (float)inset;
-            Gdiplus::Pen fp(Gdiplus::Color(dk ? 210 : 180, 50, 145, 255),
+            const float fx = slot_w * (float)sel + (float)S(2);
+            const float fy = (float)S(2);
+            Gdiplus::Pen fp(Gdiplus::Color(dk ? 210 : 200, 37, 99, 235),
                             (Gdiplus::REAL)(std::max)(1.5f, (float)S(2)));
             Gdiplus::GraphicsPath fr;
-            AddRoundRect(fr, Gdiplus::RectF(fx - 1.5f, fy - 1.5f,
-                                            base_w + 3.0f, base_h + 3.0f),
-                         base_h * 0.5f + 1.5f);
+            AddRoundRect(fr, Gdiplus::RectF(fx - 1.0f, fy - 1.0f,
+                                            base_w + 2.0f, base_h + 2.0f),
+                         base_h * 0.5f + 1.0f);
             g.DrawPath(&fp, &fr);
         }
     }
@@ -1449,19 +1335,34 @@ void DrawSwitch(HDC dc, int x, int y, int w, int h, bool on, float pos = -1.0f, 
     const float fx = (float)x, fy = (float)y, fw = (float)w, fh = (float)h;
     const float tr = fh * 0.5f;
 
-    // 轨道：纯色填充（关闭 #d6d9de / 开启 #3478f6），不画顶部高光带和描边，
-    // 避免 GDI+ 渐变边界回卷产生横贯轨道的白线，也更贴近参考演示的干净观感。
-    const Gdiplus::Color off_col = dk ? Gdiplus::Color(255, 78, 84, 100)
-                                      : Gdiplus::Color(255, 214, 217, 222);
-    const Gdiplus::Color on_col(255, 52, 120, 246);
-    FillRoundRect(g, fx, fy, fw, fh, tr, mix(off_col, on_col, t));
+    // M3 风格开关（对齐 AnimalsFish .switch）：关闭态为低饱和半透明灰轨道，
+    // 开启态为 #4f90f8→#2563eb 渐变，白色圆形滑钮带柔和投影。
+    const Gdiplus::Color off_col = dk ? Gdiplus::Color(255, 64, 75, 94)
+                                      : Gdiplus::Color(255, 208, 216, 228);
+    const Gdiplus::Color on_top = dk ? Gdiplus::Color(255, 96, 165, 250)
+                                     : Gdiplus::Color(255, 79, 144, 248);
+    const Gdiplus::Color on_bot = dk ? Gdiplus::Color(255, 59, 130, 246)
+                                     : Gdiplus::Color(255, 37, 99, 235);
+    {
+        Gdiplus::GraphicsPath tp;
+        AddRoundRect(tp, Gdiplus::RectF(fx, fy, fw, fh), tr);
+        Gdiplus::LinearGradientBrush tb(Gdiplus::RectF(fx, fy, fw, fh),
+                                        mix(off_col, on_top, t), mix(off_col, on_bot, t), 90.0f);
+        g.FillPath(&tb, &tp);
+        const Gdiplus::Color border_off = dk ? Gdiplus::Color(52, 255, 255, 255)
+                                             : Gdiplus::Color(216, 255, 255, 255);
+        const Gdiplus::Color border_on = dk ? Gdiplus::Color(184, 125, 179, 255)
+                                            : Gdiplus::Color(184, 96, 165, 250);
+        Gdiplus::Pen bp(mix(border_off, border_on, t), 1.0f);
+        g.DrawPath(&bp, &tp);
+    }
 
-    // 纯白长胶囊滑钮：宽 59.1%、高 85%，位置由 pos 决定，按压放大 1.13 倍
-    const float kw0 = fw * 0.591f;
-    const float kh0 = fh * 0.85f;
-    const float inset = fw * 0.033f;
+    // 白色圆形滑钮：直径 16/24 高，左侧留 3/24 内边距，行程 16/40 宽，按压轻微放大
+    const float kw0 = fw * 0.40f;
+    const float kh0 = fh * (16.0f / 24.0f);
+    const float inset = fh * (3.0f / 24.0f);
     const float travel = fw - inset * 2.0f - kw0;
-    const float scale = 1.0f + 0.13f * pr;
+    const float scale = 1.0f + 0.12f * pr;
     const float kw = kw0 * scale;
     const float kh = kh0 * scale;
     const float center_x = fx + inset + kw0 * 0.5f + t * travel;
@@ -1470,14 +1371,12 @@ void DrawSwitch(HDC dc, int x, int y, int w, int h, bool on, float pos = -1.0f, 
     const float ky = center_y - kh * 0.5f;
     const float kr = kh * 0.5f;
 
-    // 柔和投影，模拟 box-shadow: 0 1px 3px rgba(24,34,55,.23)
-    const int sh_a = (int)((dk ? 58.0f : 40.0f) + 22.0f * pr + 0.5f);
-    FillRoundRect(g, kx - 0.7f, ky + 1.2f, kw + 1.4f, kh + 1.0f, kr + 0.7f,
-                  Gdiplus::Color((BYTE)(sh_a * 0.45f + 0.5f), 24, 34, 55));
-    FillRoundRect(g, kx, ky + 1.0f, kw, kh, kr, Gdiplus::Color((BYTE)sh_a, 24, 34, 55));
-
-    // 滑钮本体：纯白，不加渐变高光和边缘描边
-    FillRoundRect(g, kx, ky, kw, kh, kr, Gdiplus::Color(255, 255, 255, 255));
+    // 0 1px 3px rgba(30,41,59,.28)
+    FillRoundRect(g, kx - 0.4f, ky + 1.4f, kw + 0.8f, kh + 0.4f, kr + 0.4f,
+                  Gdiplus::Color(dk ? 70 : 46, 30, 41, 59));
+    FillRoundRect(g, kx, ky + 0.8f, kw, kh, kr,
+                  Gdiplus::Color(dk ? 80 : 58, 30, 41, 59));
+    FillRoundRect(g, kx, ky, kw, kh, kr, Gdiplus::Color(255, 250, 252, 255));
 }
 
 // ---- 开关拖拽与弹簧动画辅助 ----
@@ -1632,27 +1531,23 @@ void DrawFieldBox(HDC dc, int x, int y, int w, int h, bool focused)
     // 实色圆角底：与 EDIT 的 WM_CTLCOLOREDIT 实心画刷同色，原生 EDIT 矩形被包在胶囊内。
     {
         Gdiplus::GraphicsPath fillp;
-        AddRoundRect(fillp, Gdiplus::RectF((float)x + 0.55f, (float)y + 0.55f,
-                                           (float)w - 1.1f, (float)h - 1.1f),
-                     radius - 0.55f);
+        AddRoundRect(fillp, Gdiplus::RectF((float)x + 0.5f, (float)y + 0.5f,
+                                           (float)w - 1.0f, (float)h - 1.0f),
+                     radius - 0.5f);
         Gdiplus::SolidBrush fill(Gp(FieldFillColor()));
         g.FillPath(&fill, &fillp);
     }
+    // M3 聚焦态：2px 主色描边 + 外侧柔和焦点光晕
     if (focused)
     {
-        Gdiplus::Pen glow(g_dark_ui ? Gdiplus::Color(76, 96, 165, 250)
-                                    : Gdiplus::Color(58, 59, 130, 246), 3.0f);
-        StrokeRoundRect(g, (float)x + 1.2f, (float)y + 1.2f,
-                        (float)w - 2.4f, (float)h - 2.4f, radius - 1.2f, glow);
+        Gdiplus::Pen ring(g_dark_ui ? Gdiplus::Color(46, 125, 179, 255)
+                                    : Gdiplus::Color(40, 37, 99, 235), 3.0f);
+        StrokeRoundRect(g, (float)x - 1.0f, (float)y - 1.0f,
+                        (float)w + 2.0f, (float)h + 2.0f, radius + 1.0f, ring);
     }
-    Gdiplus::Pen pen(focused ? Gp(kAccent) : Gp(kInputBorder), focused ? 1.5f : 1.1f);
-    StrokeRoundRect(g, (float)x + 0.55f, (float)y + 0.55f,
-                    (float)w - 1.1f, (float)h - 1.1f, radius - 0.55f, pen);
-    // 内侧柔光贴边，不覆盖内部透明区域。
-    Gdiplus::Pen gloss(g_dark_ui ? Gdiplus::Color(46, 255, 255, 255)
-                                 : Gdiplus::Color(168, 255, 255, 255), 1.0f);
-    StrokeRoundRect(g, (float)x + 1.65f, (float)y + 1.65f,
-                    (float)w - 3.3f, (float)h - 3.3f, radius - 1.65f, gloss);
+    Gdiplus::Pen pen(focused ? Gp(kAccent) : Gp(kInputBorder), focused ? 2.0f : 1.0f);
+    StrokeRoundRect(g, (float)x + 0.8f, (float)y + 0.8f,
+                    (float)w - 1.6f, (float)h - 1.6f, radius - 0.8f, pen);
 }
 
 enum class DeviceGlyph { Gamepad, Mouse, Keyboard };
@@ -1782,8 +1677,8 @@ void DrawDeviceTile(HDC dc, int x, int y, int size, int dev)
     // 设备图标不再带背景框/玻璃底块，直接以设备主题色画在卡片上。
     const COLORREF icon_color = g_dark_ui ? MixColor(strong, RGB(255, 255, 255), 0.42f)
                                           : MixColor(strong, RGB(16, 24, 40), 0.12f);
-    // 手柄剪影上的按键挖空直接用卡片底色的近似值，不再用彩色玻璃底的 soft。
-    const COLORREF cut_color = g_dark_ui ? RGB(22, 29, 46) : RGB(234, 236, 247);
+    // 手柄剪影上的按键挖空用毛玻璃卡片底色的近似值。
+    const COLORREF cut_color = g_dark_ui ? RGB(24, 32, 52) : RGB(244, 246, 251);
     const Gdiplus::Color ink = Gp(icon_color);
     switch (DeviceGlyphFor(dev))
     {
@@ -1805,14 +1700,14 @@ void DrawTag(HDC dc, int x, int y, int w, int h, const wchar_t* text)
     {
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        // M3 色调标签：primary-container 填底 + on-primary-container 文字，无渐变无高光边。
         Gdiplus::GraphicsPath tp;
         AddRoundRect(tp, Gdiplus::RectF((float)x, (float)y, (float)w, (float)h), (float)h * 0.5f);
-        Gdiplus::LinearGradientBrush tb(
-            Gdiplus::RectF((float)x, (float)y, (float)w, (float)h),
-            g_dark_ui ? Gdiplus::Color(148, 48, 104, 188) : Gdiplus::Color(182, 230, 242, 255),
-            g_dark_ui ? Gdiplus::Color(112, 34, 76, 146) : Gdiplus::Color(150, 211, 230, 255), 90.0f);
+        Gdiplus::SolidBrush tb(g_dark_ui ? Gdiplus::Color(235, 40, 71, 119)
+                                         : Gdiplus::Color(235, 211, 227, 253));
         g.FillPath(&tb, &tp);
-        Gdiplus::Pen tp_edge(Gdiplus::Color(g_dark_ui ? 96 : 198, 255, 255, 255), 1.0f);
+        Gdiplus::Pen tp_edge(g_dark_ui ? Gdiplus::Color(70, 125, 179, 255)
+                                       : Gdiplus::Color(44, 37, 99, 235), 1.0f);
         StrokeRoundRect(g, (float)x + 0.5f, (float)y + 0.5f, (float)w - 1.0f,
                         (float)h - 1.0f, (float)h * 0.5f, tp_edge);
     }
@@ -1844,8 +1739,8 @@ void ComputeLayoutPass(HWND hDlg, bool compact)
     L.margin = S(compact ? 16 : 24);
     L.title_h = S(40);
     L.field_h = S(compact ? 28 : 29);
-    // 输入框做成半高胶囊圆角；内嵌 5px 让子 EDIT 的四角完全落在胶囊轮廓内，
-    // 同时保留足够的行高，文字不会被裁切。
+    // 输入框做成半高胶囊圆角；子 EDIT 内嵌 5px 保留足够行高，圆角由 mkEdit 里的
+    // 窗口 region 按胶囊轮廓裁切（只靠内缩无法避免直角压到圆角描边，见 mkEdit 注释）。
     L.field_inset = S(5);
     L.bottom_pad = S(compact ? 12 : 16);
 
@@ -2202,73 +2097,62 @@ void PaintDialogChrome(HDC dc, int w, int h, int ox, int oy)
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
 
-    // 液态玻璃底：冰蓝 → 浅紫的清澈渐变，叠上冷调为主、暖色点缀的柔和色团，
-        // 像流动的壁纸一样透过玻璃卡片，而不是一团发灰的粉紫。
-        const float dw = (float)L.w;
-        const float dh = (float)L.h;
-        if (dw <= 0.0f || dh <= 0.0f)
+    const bool dk = g_dark_ui;
+    // M3 毛玻璃底：AnimalsFish 的柔和多段渐变壁纸（浅色蓝紫粉 / 深色墨蓝紫），
+    // 上面叠两团极淡的柔光让磨砂卡片后能透出层次，不再使用液态玻璃的极光色团。
+    const float dw = (float)L.w;
+    const float dh = (float)L.h;
+    if (dw <= 0.0f || dh <= 0.0f)
+    {
+        Gdiplus::SolidBrush bg(Gp(kDialogBg));
+        g.FillRectangle(&bg, 0, 0, w, h);
+    }
+    else
+    {
+        Gdiplus::RectF rc((float)ox, (float)oy, dw, dh);
+        Gdiplus::Color stops[5];
+        if (dk)
         {
-            Gdiplus::SolidBrush bg(Gp(kDialogBg));
-            g.FillRectangle(&bg, 0, 0, w, h);
+            stops[0] = Gdiplus::Color(255, 11, 18, 34);
+            stops[1] = Gdiplus::Color(255, 18, 23, 49);
+            stops[2] = Gdiplus::Color(255, 24, 20, 46);
+            stops[3] = Gdiplus::Color(255, 26, 18, 40);
+            stops[4] = Gdiplus::Color(255, 12, 26, 42);
         }
         else
         {
-            const bool dk = g_dark_ui;
-            Gdiplus::LinearGradientBrush bg(
-                Gdiplus::PointF((float)ox, (float)oy),
-                Gdiplus::PointF((float)ox + dw, (float)oy + dh),
-                dk ? Gdiplus::Color(255, 8, 12, 24) : Gdiplus::Color(255, 216, 236, 255),
-                dk ? Gdiplus::Color(255, 24, 16, 46) : Gdiplus::Color(255, 241, 229, 255));
-            g.FillRectangle(&bg, 0, 0, w, h);
-
-            if (dk)
-            {
-                // 深色极光：低亮度底上叠几团深蓝/紫/青/玫红/琥珀色光晕，玻璃卡片后仍能透出层次。
-                FillGlassBlob(g, (float)ox + dw * 0.10f, (float)oy + dh * 0.06f,
-                              dw * 0.50f, dh * 0.42f, Gdiplus::Color(172, 30, 92, 255));
-                FillGlassBlob(g, (float)ox + dw * 0.94f, (float)oy + dh * 0.12f,
-                              dw * 0.44f, dh * 0.38f, Gdiplus::Color(138, 128, 76, 255));
-                FillGlassBlob(g, (float)ox + dw * 0.14f, (float)oy + dh * 0.96f,
-                              dw * 0.54f, dh * 0.44f, Gdiplus::Color(122, 16, 186, 212));
-                FillGlassBlob(g, (float)ox + dw * 0.90f, (float)oy + dh * 0.84f,
-                              dw * 0.48f, dh * 0.42f, Gdiplus::Color(96, 236, 72, 142));
-                FillGlassBlob(g, (float)ox + dw * 0.56f, (float)oy + dh * 0.02f,
-                              dw * 0.34f, dh * 0.22f, Gdiplus::Color(48, 245, 176, 96));
-                FillGlassBlob(g, (float)ox + dw * 0.50f, (float)oy + dh * 0.52f,
-                              dw * 0.40f, dh * 0.34f, Gdiplus::Color(26, 120, 170, 255));
-            }
-            else
-            {
-                FillGlassBlob(g, (float)ox + dw * 0.10f, (float)oy + dh * 0.06f,
-                              dw * 0.50f, dh * 0.42f, Gdiplus::Color(180, 68, 148, 255));
-                FillGlassBlob(g, (float)ox + dw * 0.94f, (float)oy + dh * 0.12f,
-                              dw * 0.44f, dh * 0.38f, Gdiplus::Color(148, 146, 122, 255));
-                FillGlassBlob(g, (float)ox + dw * 0.14f, (float)oy + dh * 0.96f,
-                              dw * 0.54f, dh * 0.44f, Gdiplus::Color(148, 42, 214, 214));
-                FillGlassBlob(g, (float)ox + dw * 0.90f, (float)oy + dh * 0.84f,
-                              dw * 0.48f, dh * 0.42f, Gdiplus::Color(112, 255, 126, 172));
-                FillGlassBlob(g, (float)ox + dw * 0.56f, (float)oy + dh * 0.02f,
-                              dw * 0.34f, dh * 0.22f, Gdiplus::Color(76, 255, 222, 160));
-                FillGlassBlob(g, (float)ox + dw * 0.50f, (float)oy + dh * 0.52f,
-                              dw * 0.40f, dh * 0.34f, Gdiplus::Color(42, 255, 255, 255));
-            }
+            stops[0] = Gdiplus::Color(255, 207, 217, 236);
+            stops[1] = Gdiplus::Color(255, 220, 214, 234);
+            stops[2] = Gdiplus::Color(255, 230, 224, 234);
+            stops[3] = Gdiplus::Color(255, 230, 213, 222);
+            stops[4] = Gdiplus::Color(255, 210, 225, 232);
         }
+        Gdiplus::REAL blend_pos[5] = { 0.0f, 0.28f, 0.52f, 0.78f, 1.0f };
+        Gdiplus::LinearGradientBrush bg(rc, stops[0], stops[4], 118.0f);
+        bg.SetInterpolationColors(stops, blend_pos, 5);
+        g.FillRectangle(&bg, rc);
 
-    // 顶部液态玻璃标题栏：直接延续整窗极光渐变，只在最上方叠一层很淡的玻璃高光，
-    // 不单独铺一条不透明色带，避免出现和内容割裂的“系统标题栏”。
-    if (L.title_h > 0 && dw > 0.0f && dh > 0.0f)
-    {
-        Gdiplus::RectF th_rc((float)ox, (float)oy, dw, (float)L.title_h);
-        Gdiplus::LinearGradientBrush th_hl(
-            th_rc,
-            g_dark_ui ? Gdiplus::Color(34, 255, 255, 255) : Gdiplus::Color(96, 255, 255, 255),
-            Gdiplus::Color(0, 255, 255, 255), 90.0f);
-        g.FillRectangle(&th_hl, th_rc);
+        // 两团低透明度柔光（大半径、低 alpha），只负责给磨砂玻璃一点冷暖过渡
+        if (dk)
+        {
+            FillGlassBlob(g, (float)ox + dw * 0.16f, (float)oy + dh * 0.10f,
+                          dw * 0.62f, dh * 0.50f, Gdiplus::Color(34, 46, 98, 220));
+            FillGlassBlob(g, (float)ox + dw * 0.90f, (float)oy + dh * 0.92f,
+                          dw * 0.58f, dh * 0.46f, Gdiplus::Color(26, 150, 88, 224));
+        }
+        else
+        {
+            FillGlassBlob(g, (float)ox + dw * 0.14f, (float)oy + dh * 0.08f,
+                          dw * 0.62f, dh * 0.50f, Gdiplus::Color(44, 186, 210, 255));
+            FillGlassBlob(g, (float)ox + dw * 0.90f, (float)oy + dh * 0.94f,
+                          dw * 0.58f, dh * 0.46f, Gdiplus::Color(36, 255, 190, 214));
+        }
     }
 
+    // 三张主毛玻璃卡片
     DrawCard(g, ox + L.left_x, oy + L.left_y, L.left_w, L.left_h, S(16), true);
     DrawCard(g, ox + L.right_x, oy + L.right_y, L.right_w, L.right_h, S(16), true);
-    DrawCard(g, ox + L.bottom_x, oy + L.bottom_y, L.bottom_w, L.bottom_h, S(14), true);
+    DrawCard(g, ox + L.bottom_x, oy + L.bottom_y, L.bottom_w, L.bottom_h, S(16), true);
 
     if (g_cur_tab == 0)
     {
@@ -2280,30 +2164,20 @@ void PaintDialogChrome(HDC dc, int w, int h, int ox, int oy)
         DrawSubCard(g, ox + L.content_x, oy + L.ref_card_y, L.content_w, ref_card_h_cur, S(12));
         const int call_x = ox + L.content_x;
         const int call_y = oy + ref_callout_y_cur;
+        // M3 提示容器：primary-container 色调底 + 主色细描边，无高光/渐变
         {
             Gdiplus::GraphicsPath cp;
             AddRoundRect(cp, Gdiplus::RectF((float)call_x, (float)call_y,
                                              (float)L.content_w, (float)L.ref_callout_h),
                          (float)S(12));
-            Gdiplus::LinearGradientBrush cb(
-                Gdiplus::RectF((float)call_x, (float)call_y,
-                               (float)L.content_w, (float)L.ref_callout_h),
-                g_dark_ui ? Gdiplus::Color(138, 28, 72, 138) : Gdiplus::Color(150, 226, 241, 255),
-                g_dark_ui ? Gdiplus::Color(102, 18, 52, 108) : Gdiplus::Color(108, 200, 226, 255), 90.0f);
+            Gdiplus::SolidBrush cb(dk ? Gdiplus::Color(232, 40, 71, 119)
+                                      : Gdiplus::Color(232, 211, 227, 253));
             g.FillPath(&cb, &cp);
-            g.SetClip(&cp);
-            Gdiplus::LinearGradientBrush chl(
-                Gdiplus::RectF((float)call_x, (float)call_y,
-                               (float)L.content_w, (float)L.ref_callout_h * 0.48f),
-                Gdiplus::Color(g_dark_ui ? 26 : 56, 255, 255, 255),
-                Gdiplus::Color(0, 255, 255, 255), 90.0f);
-            g.FillRectangle(&chl, (float)call_x, (float)call_y,
-                            (float)L.content_w, (float)L.ref_callout_h * 0.48f);
-            g.ResetClip();
         }
-        Gdiplus::Pen infoPen(Gdiplus::Color(g_dark_ui ? 90 : 220, 255, 255, 255), 1.2f);
-        StrokeRoundRect(g, (float)call_x + 0.6f, (float)call_y + 0.6f,
-                        (float)L.content_w - 1.2f, (float)L.ref_callout_h - 1.2f,
+        Gdiplus::Pen infoPen(dk ? Gdiplus::Color(84, 125, 179, 255)
+                                : Gdiplus::Color(54, 37, 99, 235), 1.0f);
+        StrokeRoundRect(g, (float)call_x + 0.5f, (float)call_y + 0.5f,
+                        (float)L.content_w - 1.0f, (float)L.ref_callout_h - 1.0f,
                         (float)S(12), infoPen);
     }
 }
@@ -2363,7 +2237,7 @@ void DrawApplyToast(HDC dc)
     {
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::SolidBrush circle(Gp(RGB(22, 163, 74)));
+        Gdiplus::SolidBrush circle(Gp(g_dark_ui ? RGB(110, 200, 145) : RGB(27, 107, 58)));
         g.FillEllipse(&circle, (float)x, (float)y, (float)d, (float)d);
         Gdiplus::Pen tick(Gdiplus::Color(255, 255, 255, 255), (Gdiplus::REAL)Max2(2, S(2)));
         tick.SetStartCap(Gdiplus::LineCapRound);
@@ -2375,7 +2249,7 @@ void DrawApplyToast(HDC dc)
         };
         g.DrawLines(&tick, pts, 3);
     }
-    DrawTextIn(dc, g_font_base, g_dark_ui ? RGB(134, 239, 172) : RGB(21, 128, 61),
+    DrawTextIn(dc, g_font_base, g_dark_ui ? RGB(197, 239, 211) : RGB(27, 107, 58),
                x + d + S(8), g_lay.btn_y, S(220),
                g_lay.btn_h, L"设置已应用", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
@@ -2482,9 +2356,9 @@ void PaintBoardList(HWND hwnd, HDC dc)
         {
             Gdiplus::Graphics g(dc);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            Gdiplus::SolidBrush ib(g_dark_ui ? Gdiplus::Color(42, 255, 255, 255) : Gdiplus::Color(150, 255, 255, 255));
+            Gdiplus::SolidBrush ib(g_dark_ui ? Gdiplus::Color(255, 40, 71, 119) : Gdiplus::Color(255, 211, 227, 253));
             g.FillEllipse(&ib, (float)(cx - icon / 2), (float)top, (float)icon, (float)icon);
-            Gdiplus::Pen ep(Gdiplus::Color(g_dark_ui ? 96 : 225, 255, 255, 255), 1.0f);
+            Gdiplus::Pen ep(g_dark_ui ? Gdiplus::Color(90, 125, 179, 255) : Gdiplus::Color(60, 37, 99, 235), 1.0f);
             g.DrawEllipse(&ep, (float)(cx - icon / 2) + 0.5f, (float)top + 0.5f,
                           (float)icon - 1.0f, (float)icon - 1.0f);
         }
@@ -2518,8 +2392,16 @@ void PaintBoardList(HWND hwnd, HDC dc)
             {
                 FillRoundRect(g, (float)rc.left, (float)rc.top,
                               (float)(rc.right - rc.left), (float)row_h,
-                              (float)S(11), g_dark_ui ? Gdiplus::Color(26, 255, 255, 255)
-                                                      : Gdiplus::Color(88, 255, 255, 255));
+                              (float)S(12), g_dark_ui ? Gdiplus::Color(22, 255, 255, 255)
+                                                      : Gdiplus::Color(140, 255, 255, 255));
+            }
+            else if (!is_toggle && on)
+            {
+                // 当前生效的板载配置：M3 primary-container 色调胶囊
+                FillRoundRect(g, (float)rc.left, (float)rc.top,
+                              (float)(rc.right - rc.left), (float)row_h,
+                              (float)S(12), g_dark_ui ? Gdiplus::Color(205, 40, 71, 119)
+                                                      : Gdiplus::Color(190, 211, 227, 253));
             }
         }
 
@@ -2915,7 +2797,7 @@ void PaintAll(HWND hDlg, HDC dc, int w, int h)
         {
             Gdiplus::Graphics g(dc);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            Gdiplus::SolidBrush ib(g_dark_ui ? Gdiplus::Color(66, 96, 165, 250) : Gp(RGB(219, 234, 254)));
+            Gdiplus::SolidBrush ib(g_dark_ui ? Gdiplus::Color(255, 40, 71, 119) : Gp(RGB(211, 227, 253)));
             g.FillEllipse(&ib, (float)info_x, (float)icon_y, (float)L.ref_callout_icon,
                           (float)L.ref_callout_icon);
         }
@@ -4232,22 +4114,23 @@ void PaintDeviceList(HWND hwnd, HDC dc)
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
             if (sel)
             {
+                // M3 navigation drawer 选中态：primary-container 色调胶囊
                 FillRoundRect(g, (float)rc.left, (float)rc.top,
                               (float)(rc.right - rc.left), (float)row_h,
-                              (float)S(11), g_dark_ui ? Gdiplus::Color(52, 255, 255, 255)
-                                                      : Gdiplus::Color(162, 255, 255, 255));
-                Gdiplus::Pen p(g_dark_ui ? Gdiplus::Color(96, 255, 255, 255)
-                                         : Gdiplus::Color(230, 255, 255, 255), 1.2f);
-                StrokeRoundRect(g, (float)rc.left + 0.6f, (float)rc.top + 0.6f,
-                                (float)(rc.right - rc.left) - 1.2f, (float)row_h - 1.2f,
-                                (float)S(11), p);
+                              (float)S(12), g_dark_ui ? Gdiplus::Color(225, 40, 71, 119)
+                                                      : Gdiplus::Color(215, 211, 227, 253));
+                Gdiplus::Pen p(g_dark_ui ? Gdiplus::Color(70, 125, 179, 255)
+                                         : Gdiplus::Color(52, 37, 99, 235), 1.0f);
+                StrokeRoundRect(g, (float)rc.left + 0.5f, (float)rc.top + 0.5f,
+                                (float)(rc.right - rc.left) - 1.0f, (float)row_h - 1.0f,
+                                (float)S(12), p);
             }
             else if (hov)
             {
                 FillRoundRect(g, (float)rc.left, (float)rc.top,
                               (float)(rc.right - rc.left), (float)row_h,
-                              (float)S(11), g_dark_ui ? Gdiplus::Color(26, 255, 255, 255)
-                                                      : Gdiplus::Color(88, 255, 255, 255));
+                              (float)S(12), g_dark_ui ? Gdiplus::Color(22, 255, 255, 255)
+                                                      : Gdiplus::Color(140, 255, 255, 255));
             }
         }
 
@@ -4923,42 +4806,19 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     const float cx = (float)rc.left + cw * 0.5f;
                     const float cy = (float)rc.top + ch * 0.5f;
                     const Gdiplus::RectF circle(cx - d * 0.5f, cy - d * 0.5f, d, d);
+                    // M3 圆形状态层：悬停/按下显示 error-container 柔和底，无渐变高光
                     if (hover || pressed)
                     {
-                        Gdiplus::Color top, bot, edge;
-                        if (g_dark_ui)
-                        {
-                            top = pressed ? Gdiplus::Color(242, 153, 27, 27)
-                                          : Gdiplus::Color(230, 220, 68, 68);
-                            bot = pressed ? Gdiplus::Color(238, 127, 29, 29)
-                                          : Gdiplus::Color(220, 180, 35, 35);
-                            edge = Gdiplus::Color(118, 255, 255, 255);
-                        }
-                        else
-                        {
-                            top = pressed ? Gdiplus::Color(242, 220, 38, 38)
-                                          : Gdiplus::Color(232, 246, 113, 113);
-                            bot = pressed ? Gdiplus::Color(238, 185, 28, 28)
-                                          : Gdiplus::Color(218, 234, 64, 64);
-                            edge = Gdiplus::Color(190, 255, 255, 255);
-                        }
-                        Gdiplus::GraphicsPath cp;
-                        AddRoundRect(cp, circle, d * 0.5f);
-                        Gdiplus::LinearGradientBrush fill(circle, top, bot, 90.0f);
-                        g.FillPath(&fill, &cp);
-                        g.SetClip(&cp);
-                        Gdiplus::LinearGradientBrush hl(
-                            Gdiplus::RectF(circle.X, circle.Y, d, d * 0.52f),
-                            Gdiplus::Color(g_dark_ui ? 56 : 96, 255, 255, 255),
-                            Gdiplus::Color(0, 255, 255, 255), 90.0f);
-                        g.FillRectangle(&hl, circle.X, circle.Y, d, d * 0.52f);
-                        g.ResetClip();
-                        Gdiplus::Pen ring(edge, 1.0f);
-                        g.DrawPath(&ring, &cp);
+                        const Gdiplus::Color fill = g_dark_ui
+                            ? (pressed ? Gdiplus::Color(240, 96, 30, 34) : Gdiplus::Color(225, 122, 40, 44))
+                            : (pressed ? Gdiplus::Color(240, 255, 202, 196) : Gdiplus::Color(225, 255, 218, 214));
+                        Gdiplus::SolidBrush sb(fill);
+                        g.FillEllipse(&sb, circle);
                     }
-                    const float arm = d * 0.16f;
-                    Gdiplus::Pen mark((hover || pressed) ? Gdiplus::Color(255, 255, 255, 255)
-                                                         : Gp(kMuted),
+                    const float arm = d * 0.17f;
+                    Gdiplus::Pen mark((hover || pressed)
+                                          ? (g_dark_ui ? Gdiplus::Color(255, 255, 235, 232) : Gdiplus::Color(255, 180, 35, 24))
+                                          : Gp(kMuted),
                                       (Gdiplus::REAL)Max2(2, S(2)));
                     mark.SetStartCap(Gdiplus::LineCapRound);
                     mark.SetEndCap(Gdiplus::LineCapRound);
@@ -4983,37 +4843,27 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
                     const float cw = (float)(rc.right - rc.left);
                     const float ch = (float)(rc.bottom - rc.top);
-                    // 和下方玻璃按钮同款全圆角胶囊：半径取高度一半，色块变成饱满的药丸形。
-                    const float crad = ch * 0.5f;
-                    FillRoundRect(g, (float)rc.left, (float)rc.top, cw, ch,
-                                  crad, Gp(c));
+                    // M3 圆角色块：纯色填充 + 细描边，悬停时切为主色描边；无玻璃高光/折光边。
+                    const float crad = (std::min)(ch * 0.5f, (float)S(10));
                     {
-                        // 色块玻璃高光
                         Gdiplus::GraphicsPath cp;
-                        AddRoundRect(cp, Gdiplus::RectF((float)rc.left, (float)rc.top, cw, ch),
-                                     crad);
-                        g.SetClip(&cp);
-                        Gdiplus::LinearGradientBrush chl(
-                            Gdiplus::RectF((float)rc.left, (float)rc.top, cw, ch * 0.5f),
-                            Gdiplus::Color(85, 255, 255, 255),
-                            Gdiplus::Color(0, 255, 255, 255), 90.0f);
-                        g.FillRectangle(&chl, (float)rc.left, (float)rc.top, cw, ch * 0.5f);
-                        g.ResetClip();
+                        AddRoundRect(cp, Gdiplus::RectF((float)rc.left + 1.0f, (float)rc.top + 1.0f,
+                                                        cw - 2.0f, ch - 2.0f), crad);
+                        Gdiplus::SolidBrush cb(Gp(c));
+                        g.FillPath(&cb, &cp);
+                        if (hover)
+                        {
+                            Gdiplus::Pen ring(Gp(kAccent), 2.5f);
+                            g.DrawPath(&ring, &cp);
+                        }
+                        else
+                        {
+                            Gdiplus::Pen border(g_dark_ui ? Gdiplus::Color(64, 255, 255, 255)
+                                                           : Gdiplus::Color(56, 15, 23, 42),
+                                                1.0f);
+                            g.DrawPath(&border, &cp);
+                        }
                     }
-                    // 内侧玻璃折光边，和按钮的透镜内缘一致。
-                    Gdiplus::Pen rim(g_dark_ui ? Gdiplus::Color(74, 255, 255, 255)
-                                               : Gdiplus::Color(94, 255, 255, 255), 1.0f);
-                    StrokeRoundRect(g, (float)rc.left + 1.8f, (float)rc.top + 1.8f,
-                                    cw - 3.6f, ch - 3.6f,
-                                    (std::max)(0.0f, crad - 1.8f), rim);
-                    // 悬停只略微加深中性描边，不再铺一圈醒目的蓝色焦点框。
-                    Gdiplus::Pen border(g_dark_ui
-                                            ? Gdiplus::Color(hover ? 126 : 70, 255, 255, 255)
-                                            : Gdiplus::Color(hover ? 75 : 40, 15, 23, 42),
-                                        hover ? 1.5f : 1.0f);
-                    StrokeRoundRect(g, (float)rc.left + 0.8f, (float)rc.top + 0.8f,
-                                    cw - 1.6f, ch - 1.6f,
-                                    (std::max)(0.0f, crad - 0.8f), border);
                 }
                 wchar_t buf[8]{};
                 swprintf(buf, 8, L"%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
@@ -5036,7 +4886,7 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 GetWindowTextW(dis->hwndItem, caption, 128);
                 const int sw = S(36), sh = S(20);
                 const int sx = rc.right - sw;
-                DrawTextIn(hdc, g_font_base, disabled ? kFaint : (hover ? kAccentDark : kInk2),
+                DrawTextIn(hdc, g_font_base, disabled ? kFaint : (hover ? kAccent : kInk2),
                            rc.left, rc.top, rc.right - rc.left - sw - S(8), rc.bottom - rc.top,
                            caption, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 float sw_pos = 0.0f, sw_press = 0.0f;
@@ -5062,111 +4912,56 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 // 圆角外不会露灰底，也不再需要区分按钮在不在 footer。
                 PaintControlBackdrop(hdc, rc, dis->hwndItem);
 
-                // 对齐 liquid-glass-uni GlassButton 的材质体系：
-                // 次要操作 = 纯透玻璃（透出底图 + 折光内缘 + 细描边），
-                // 确定 = 品牌主色着色玻璃，应用 = 瓷白描边玻璃，已应用反馈 = 绿色着色玻璃。
-                // 不再使用厚重的高光渐变和层叠投影，整体更清透、边缘更利落。
+                // M3 按钮：确定=填充主按钮，应用=色调按钮（已应用=成功色调），其余=描边按钮。
+                // 全部为纯色/半透明底 + 全圆角胶囊，无渐变高光、无折光内缘、无多层投影。
                 COLORREF txt;
                 const bool dk = g_dark_ui;
-                Gdiplus::Color cTop, cBot, cBorderTop, cBorderBot, cRimTop, cRimBot, cGloss, cDeep;
+                Gdiplus::Color fill, border;
                 if (disabled)
                 {
-                    cTop = dk ? Gdiplus::Color(26, 255, 255, 255) : Gdiplus::Color(70, 255, 255, 255);
-                    cBot = dk ? Gdiplus::Color(14, 255, 255, 255) : Gdiplus::Color(38, 246, 250, 255);
-                    cBorderTop = cBorderBot = dk ? Gdiplus::Color(38, 255, 255, 255)
-                                                 : Gdiplus::Color(40, 60, 60, 67);
-                    cRimTop = cRimBot = Gdiplus::Color(0, 255, 255, 255);
-                    cGloss = Gdiplus::Color(0, 255, 255, 255);
-                    cDeep = Gdiplus::Color(0, 0, 0, 0);
-                    txt = dk ? kFaint : RGB(148, 163, 184);
+                    fill = dk ? Gdiplus::Color(22, 255, 255, 255) : Gdiplus::Color(92, 148, 163, 184);
+                    border = dk ? Gdiplus::Color(26, 255, 255, 255) : Gdiplus::Color(70, 148, 163, 184);
+                    txt = dk ? kFaint : RGB(148, 155, 166);
                 }
                 else if (primary)
                 {
-                    // 品牌主色着色玻璃：饱和蓝仍能看到一点背后的光，边缘压一圈亮白折光。
-                    cTop = pressed ? Gdiplus::Color(244, 36, 132, 250)
-                                   : (hover ? Gdiplus::Color(248, 78, 172, 255)
-                                            : Gdiplus::Color(242, 52, 148, 255));
-                    cBot = pressed ? Gdiplus::Color(238, 0, 94, 216)
-                                   : (hover ? Gdiplus::Color(240, 8, 120, 242)
-                                            : Gdiplus::Color(236, 0, 102, 226));
-                    cBorderTop = Gdiplus::Color(150, 255, 255, 255);
-                    cBorderBot = Gdiplus::Color(70, 205, 232, 255);
-                    cRimTop = Gdiplus::Color(118, 255, 255, 255);
-                    cRimBot = Gdiplus::Color(38, 255, 255, 255);
-                    cGloss = Gdiplus::Color(88, 255, 255, 255);
-                    cDeep = Gdiplus::Color(28, 0, 42, 120);
-                    txt = RGB(255, 255, 255);
+                    // M3 filled button：primary #2563eb，悬停提亮 / 按下加深
+                    fill = pressed ? (dk ? Gdiplus::Color(255, 59, 130, 246) : Gdiplus::Color(255, 29, 78, 216))
+                                   : (hover ? (dk ? Gdiplus::Color(255, 147, 197, 253) : Gdiplus::Color(255, 59, 130, 246))
+                                            : (dk ? Gdiplus::Color(255, 125, 179, 255) : Gdiplus::Color(255, 37, 99, 235)));
+                    border = fill;
+                    txt = dk ? RGB(10, 48, 95) : RGB(255, 255, 255);
                 }
                 else if (accentSoft)
                 {
                     if (g_apply_feedback)
                     {
-                        // 成功提示：绿色着色玻璃
-                        cTop = hover ? Gdiplus::Color(244, 68, 220, 126) : Gdiplus::Color(240, 44, 204, 110);
-                        cBot = pressed ? Gdiplus::Color(238, 14, 150, 68) : Gdiplus::Color(234, 20, 165, 82);
-                        cBorderTop = Gdiplus::Color(145, 255, 255, 255);
-                        cBorderBot = Gdiplus::Color(68, 205, 255, 220);
-                        cRimTop = Gdiplus::Color(112, 255, 255, 255);
-                        cRimBot = Gdiplus::Color(34, 255, 255, 255);
-                        cGloss = Gdiplus::Color(82, 255, 255, 255);
-                        cDeep = Gdiplus::Color(24, 0, 80, 34);
-                        txt = RGB(255, 255, 255);
+                        // 已应用：M3 success container
+                        fill = dk ? Gdiplus::Color(255, 30, 77, 50) : Gdiplus::Color(255, 197, 239, 211);
+                        border = fill;
+                        txt = dk ? RGB(197, 239, 211) : RGB(27, 107, 58);
                     }
                     else
                     {
-                        // 瓷白描边：浅色瓷白玻璃，配深色文字和中性细描边（深浅主题都保持瓷白）
-                        cTop = pressed ? Gdiplus::Color(232, 226, 232, 240)
-                                       : (hover ? Gdiplus::Color(250, 255, 255, 255)
-                                                : Gdiplus::Color(240, 255, 255, 255));
-                        cBot = pressed ? Gdiplus::Color(220, 202, 212, 226)
-                                       : (hover ? Gdiplus::Color(232, 243, 248, 255)
-                                                : Gdiplus::Color(214, 240, 247, 255));
-                        cBorderTop = Gdiplus::Color(90, 60, 60, 67);
-                        cBorderBot = Gdiplus::Color(64, 60, 60, 67);
-                        cRimTop = Gdiplus::Color(205, 255, 255, 255);
-                        cRimBot = Gdiplus::Color(105, 255, 255, 255);
-                        cGloss = Gdiplus::Color(116, 255, 255, 255);
-                        cDeep = Gdiplus::Color(24, 30, 41, 82);
-                        txt = RGB(23, 23, 23);
+                        // 应用：M3 tonal button（secondary-container #dae2f9 / on #041e49）
+                        fill = dk ? (pressed ? Gdiplus::Color(255, 30, 58, 98)
+                                             : (hover ? Gdiplus::Color(255, 52, 90, 150) : Gdiplus::Color(255, 40, 71, 119)))
+                                  : (pressed ? Gdiplus::Color(255, 194, 206, 240)
+                                             : (hover ? Gdiplus::Color(255, 226, 233, 250) : Gdiplus::Color(255, 218, 226, 249)));
+                        border = fill;
+                        txt = dk ? RGB(211, 227, 253) : RGB(4, 30, 73);
                     }
                 }
                 else
                 {
-                    // 纯透玻璃：低不透明度白色覆盖，背后极光/卡片直接透出来，靠内外折射边把轮廓托起来。
-                    if (dk)
-                    {
-                        cTop = pressed ? Gdiplus::Color(74, 255, 255, 255)
-                                       : (hover ? Gdiplus::Color(56, 255, 255, 255)
-                                                : Gdiplus::Color(38, 255, 255, 255));
-                        cBot = pressed ? Gdiplus::Color(42, 255, 255, 255)
-                                       : (hover ? Gdiplus::Color(30, 255, 255, 255)
-                                                : Gdiplus::Color(18, 255, 255, 255));
-                        cBorderTop = Gdiplus::Color(hover ? 112 : 72, 255, 255, 255);
-                        cBorderBot = Gdiplus::Color(hover ? 78 : 48, 255, 255, 255);
-                        cRimTop = Gdiplus::Color(hover ? 162 : 128, 255, 255, 255);
-                        cRimBot = Gdiplus::Color(hover ? 74 : 52, 190, 225, 255);
-                        cGloss = Gdiplus::Color(hover ? 58 : 42, 255, 255, 255);
-                        cDeep = Gdiplus::Color(34, 0, 0, 0);
-                        txt = RGB(255, 255, 255);
-                    }
-                    else
-                    {
-                        cTop = pressed ? Gdiplus::Color(190, 255, 255, 255)
-                                       : (hover ? Gdiplus::Color(170, 255, 255, 255)
-                                                : Gdiplus::Color(132, 255, 255, 255));
-                        cBot = pressed ? Gdiplus::Color(116, 242, 249, 255)
-                                       : (hover ? Gdiplus::Color(108, 243, 250, 255)
-                                                : Gdiplus::Color(72, 242, 248, 255));
-                        cBorderTop = Gdiplus::Color(hover ? 92 : 52, 60, 60, 67);
-                        cBorderBot = Gdiplus::Color(hover ? 66 : 34, 60, 60, 67);
-                        cRimTop = Gdiplus::Color(hover ? 230 : 186, 255, 255, 255);
-                        cRimBot = Gdiplus::Color(hover ? 128 : 86, 168, 220, 255);
-                        cGloss = Gdiplus::Color(hover ? 108 : 88, 255, 255, 255);
-                        cDeep = Gdiplus::Color(18, 20, 36, 78);
-                        txt = RGB(23, 23, 23);
-                    }
+                    // 描边按钮（取消 / 恢复默认 / 重命名取消 / 排序）：淡底 + outline-variant 细边 + on-surface 文字
+                    fill = dk ? (pressed ? Gdiplus::Color(46, 255, 255, 255)
+                                         : (hover ? Gdiplus::Color(32, 255, 255, 255) : Gdiplus::Color(18, 255, 255, 255)))
+                              : (pressed ? Gdiplus::Color(215, 226, 232, 244)
+                                         : (hover ? Gdiplus::Color(200, 255, 255, 255) : Gdiplus::Color(140, 255, 255, 255)));
+                    border = dk ? Gdiplus::Color(68, 71, 79) : Gdiplus::Color(196, 198, 208);
+                    txt = dk ? RGB(230, 236, 249) : RGB(17, 24, 39);
                 }
-
                 if (GdiplusToken())
                 {
                     Gdiplus::Graphics g(hdc);
@@ -5177,73 +4972,19 @@ LRESULT CALLBACK OptionDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     const float bw = (float)(rc.right - rc.left) - 1.0f;
                     const float bh = (float)(rc.bottom - rc.top) - 1.0f;
                     const float br = bh * 0.5f;
-
-                    auto fill_ring = [&](const Gdiplus::RectF& outer_r, float outer_rad,
-                                         float inset, const Gdiplus::Color& top,
-                                         const Gdiplus::Color& bot) {
-                        const Gdiplus::RectF inner_r(outer_r.X + inset, outer_r.Y + inset,
-                                                     outer_r.Width - inset * 2.0f,
-                                                     outer_r.Height - inset * 2.0f);
-                        if (inner_r.Width <= 0.0f || inner_r.Height <= 0.0f)
-                            return;
-                        Gdiplus::GraphicsPath ring;
-                        ring.SetFillMode(Gdiplus::FillModeAlternate);
-                        AddRoundRect(ring, outer_r, outer_rad);
-                        AddRoundRect(ring, inner_r, (std::max)(0.0f, outer_rad - inset));
-                        Gdiplus::LinearGradientBrush rb(
-                            Gdiplus::RectF(bx, by, bw, bh), top, bot, 90.0f);
-                        g.FillPath(&rb, &ring);
-                    };
-
-                    // 极轻的悬浮投影：只托起 1px，保持清透不臃肿
-                    if (!disabled)
-                    {
-                        const Gdiplus::Color sh = primary
-                            ? Gdiplus::Color(hover ? 42 : 26, 0, 90, 220)
-                            : (dk ? Gdiplus::Color(pressed ? 16 : 34, 0, 0, 0)
-                                  : Gdiplus::Color(pressed ? 10 : (hover ? 24 : 16), 30, 41, 82));
-                        FillRoundRect(g, bx, by + 1.0f, bw, bh, br, sh);
-                    }
-
-                    const Gdiplus::RectF body_rc(bx + 1.0f, by + 1.0f, bw - 2.0f, bh - 2.0f);
-                    const float body_br = br - 1.0f;
+                    // 主按钮带极轻的一层投影，其余按钮平铺
+                    if (!disabled && primary && !pressed)
+                        FillRoundRect(g, bx, by + 1.5f, bw, bh, br,
+                                      Gdiplus::Color(dk ? 34 : 30, 37, 99, 235));
                     Gdiplus::GraphicsPath bp;
-                    AddRoundRect(bp, body_rc, body_br);
-
-                    // 玻璃主体：半透明或着色渐变，直接透出背部背景
-                    Gdiplus::LinearGradientBrush body(body_rc, cTop, cBot, 90.0f);
+                    AddRoundRect(bp, Gdiplus::RectF(bx, by, bw, bh), br);
+                    Gdiplus::SolidBrush body(fill);
                     g.FillPath(&body, &bp);
-
-                    // 内部上下折射：顶部镜面高光 + 底部内侧压暗（玻璃厚度感）
-                    if (!disabled)
+                    if (!(primary || accentSoft) && border.GetA() > 0)
                     {
-                        g.SetClip(&bp);
-                        Gdiplus::LinearGradientBrush hl(
-                            Gdiplus::RectF(bx, by, bw, bh * 0.50f), cGloss,
-                            Gdiplus::Color(0, 255, 255, 255), 90.0f);
-                        g.FillRectangle(&hl, bx, by, bw, bh * 0.50f);
-                        const float deep_y = by + bh * 0.72f;
-                        Gdiplus::LinearGradientBrush deep(
-                            Gdiplus::RectF(bx, deep_y, bw, bh * 0.28f),
-                            Gdiplus::Color(0, cDeep.GetR(), cDeep.GetG(), cDeep.GetB()),
-                            cDeep, 90.0f);
-                        g.FillRectangle(&deep, bx, deep_y, bw, bh * 0.28f);
-                        g.ResetClip();
+                        Gdiplus::Pen pen(border, 1.0f);
+                        g.DrawPath(&pen, &bp);
                     }
-
-                    // 内侧折光环：2px 左右的透镜边缘高光/环境反光
-                    if (!disabled)
-                        fill_ring(body_rc, body_br, 2.0f, cRimTop, cRimBot);
-
-                    // 1px 外描边：外/内两条路径相减后填充，圆角处连续不发毛
-                    fill_ring(Gdiplus::RectF(bx, by, bw, bh), br, 1.0f, cBorderTop, cBorderBot);
-
-                    // 按下瞬间的轻微内亮，模拟按压时玻璃受光
-                    if (pressed && !disabled)
-                        FillRoundRect(g, body_rc.X + 2.0f, body_rc.Y + 2.0f,
-                                      body_rc.Width - 4.0f, body_rc.Height - 4.0f,
-                                      (std::max)(0.0f, body_br - 2.0f),
-                                      Gdiplus::Color(22, 255, 255, 255));
                 }
                 wchar_t caption[64];
                 GetWindowTextW(dis->hwndItem, caption, 64);
@@ -5806,11 +5547,40 @@ ITMPlugin::OptionReturn Plugin::ShowOptionsDialog(void* hParent)
             SendMessageW(ctrl, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
                          MAKELPARAM(S(12), S(12)));
             // 原生 EDIT 是直角矩形窗口，会从圆角胶囊外框的四角露出来（深色模式下尤其明显，
-            // 像四个尖角黑块）。直接给 EDIT 设置胶囊形窗口区域裁掉四角，露出的边角由父窗口
-            // DrawFieldBox 的同色圆角底自然衔接；文字/选区/光标仍由原生控件绘制。
-            if (HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, text_h + 1, text_h, text_h))
-                SetWindowRgn(ctrl, rgn, TRUE);
+            // 像四个尖角黑块）。
             // 不子类化 EDIT：文字/选区/光标/背景全部由原生控件绘制，彻底避免自绘闪烁。
+            //
+            // 但原生 EDIT 的窗口和实色背景画刷永远是直角矩形：即使四周内缩了 field_inset，
+            // 在胶囊圆弧处四条直边和圆角轮廓只差不到 1px，S() 取整 + mkEdit 上移 S(1) 后
+            // 四个直角仍会压到父窗口画的圆角描边上（聚焦时的 2px 主色描边最明显），
+            // 表现为输入框四角冒出四个白色小尖角。这里给 EDIT 设置一个与「胶囊内缩 S(3)」
+            // 求交后的圆角窗口 region，从几何上裁掉直角，背景画刷就再也盖不到圆弧描边。
+            // 注意：region 坐标是相对 EDIT 自己的窗口左上角，不是父对话框坐标。
+            // 这里把字段胶囊的矩形换算到 EDIT 客户区坐标：EDIT 左边缘在对话框 x，上边缘在 text_y。
+            const int ins = g_lay.field_inset;
+            const int margin = S(3);
+            const int pill_l = margin - ins;
+            const int pill_t = margin - ins - (text_y - y);
+            const int pill_r = w + ins - margin;
+            const int pill_b = h + ins - margin - (text_y - y);
+            const int pill_d = pill_b - pill_t;
+            HRGN r_pill = CreateRoundRectRgn(pill_l, pill_t, pill_r, pill_b, pill_d, pill_d);
+            HRGN r_clip = CreateRectRgn(0, 0, w, text_h);
+            HRGN r_final = CreateRectRgn(0, 0, 0, 0);
+            bool region_set = false;
+            if (r_pill && r_clip && r_final &&
+                CombineRgn(r_final, r_pill, r_clip, RGN_AND) != ERROR)
+            {
+                // SetWindowRgn 成功后系统接管 r_final，失败才由这里释放
+                if (SetWindowRgn(ctrl, r_final, TRUE))
+                    region_set = true;
+            }
+            if (!region_set && r_final)
+                DeleteObject(r_final);
+            if (r_pill)
+                DeleteObject(r_pill);
+            if (r_clip)
+                DeleteObject(r_clip);
         }
         return ctrl;
     };
