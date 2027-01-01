@@ -23,3 +23,18 @@
 - `DrawFieldBox()`：胶囊底、聚焦外发光、描边
 - `ShowOptionsDialog()` 内 `mkEdit` lambda：创建 `EDIT` 并设置圆角窗口 region
 - `WM_CTLCOLOREDIT` / `FieldBgBrush()`：`EDIT` 的实色背景画刷
+
+## 双行任务栏下电量圆环跑到上一行（D2D 直写 DIB 行序错误）
+
+**现象**：TrafficMonitor 开启 D2D 且任务栏使用双行布局时，PeripheralBattery 的 K5/G87 电量圆环出现在上一行位置，底行只剩文字。
+
+**根因**：
+- 双行任务栏下半格的条目实际绘制在 48px 高物理 DIB 的 `y=24..48`（宿主传入的条目坐标也是 `y=24`，DC 映射为 `MM_TEXT` 且 viewport/window origin 均为 0）。
+- 为保留 D2D 抗锯齿边缘，`DrawGdiplusLayer` 会把 GDI+ 渲染结果反预乘后直接写入宿主 DIB 的 `bmBits`。
+- D2D 互操作目标实际按**自顶向下**行序读取 `bmBits`，但 `GetObjectW` 返回的 `DIBSECTION.dsBmih.biHeight` 是正数 `+48`。旧代码按常规 bottom-up DIB 做 `th - 1 - y` 翻转，结果把下半格的圆环镜像到了上半格。
+
+**解决方法**：
+- 在 D2D 互操作 DIB 的直写分支中不要再按 `biHeight > 0` 翻转行号，直接按屏幕自上而下的 `t + row` 写 `bmBits`。
+- 可用 `LPtoDP` 把逻辑坐标变换到设备坐标，兼容 DC 映射（当前宿主为恒等映射）。AlphaBlend 回退路径仍由 GDI 自己处理坐标与行序，不受此问题影响。
+
+**相关位置**：`src/plugin/BatteryDraw.cpp` `DrawGdiplusLayer()`

@@ -436,49 +436,59 @@ bool DrawGdiplusLayer(HDC dc, int x, int y, int w, int h, Fn&& draw)
         if (tbmp && GetObjectW(tbmp, sizeof(tds), &tds) == sizeof(DIBSECTION) &&
             tds.dsBm.bmBits && tds.dsBm.bmBitsPixel == 32)
         {
-            const int tw = tds.dsBm.bmWidth;
-            const int th = tds.dsBm.bmHeight;
-            const int l = (std::max)(0, x);
-            const int t = (std::max)(0, y);
-            const int r = (std::min)(tw, x + w);
-            const int b = (std::min)(th, y + h);
-            if (l < r && t < b)
+            // D2D 互操作目标是自顶向下布局：GetObject 返回的 dsBmih.biHeight 是正数，
+            // 但宿主读取 bmBits 时第 0 行就是屏幕最上面一行。若按常规 bottom-up DIB
+            // 翻转行号，双行任务栏下半格的圆环会被镜像到上半格（上移复发的原因）。
+            // 这里直接按屏幕自上而下的行号写入。
+            POINT dp0{ x, y }, dp1{ x + w, y + h };
+            LPtoDP(dc, &dp0, 1);
+            LPtoDP(dc, &dp1, 1);
+            const int dx = dp0.x, dy = dp0.y;
+            const int dw = dp1.x - dp0.x, dh = dp1.y - dp0.y;
+            if (dw == w && dh == h)
             {
-                const int cw = r - l, ch = b - t;
-                const int stride = tds.dsBm.bmWidthBytes;
-                const bool bottom_up = tds.dsBmih.biHeight > 0;
-                BYTE* base = (BYTE*)tds.dsBm.bmBits;
-                for (int row = 0; row < ch; ++row)
+                const int tw = tds.dsBm.bmWidth;
+                const int th = tds.dsBm.bmHeight;
+                const int l = (std::max)(0, dx);
+                const int t = (std::max)(0, dy);
+                const int r = (std::min)(tw, dx + w);
+                const int b = (std::min)(th, dy + h);
+                if (l < r && t < b)
                 {
-                    const int dy = bottom_up ? (th - 1 - (t + row)) : (t + row);
-                    BYTE* dst = base + (size_t)dy * (size_t)stride + (size_t)l * 4;
-                    const BYTE* sp = (const BYTE*)data.Scan0 +
-                                     (ptrdiff_t)(t + row - y) * data.Stride +
-                                     (size_t)(l - x) * 4;
-                    for (int col = 0; col < cw; ++col, dst += 4, sp += 4)
+                    const int cw = r - l, ch = b - t;
+                    const int stride = tds.dsBm.bmWidthBytes;
+                    BYTE* base = (BYTE*)tds.dsBm.bmBits;
+                    for (int row = 0; row < ch; ++row)
                     {
-                        const int bb = sp[0], gg = sp[1], rr = sp[2], aa = sp[3];
-                        if (aa <= 1)
-                            continue;
-                        if (aa < 255)
+                        BYTE* dst = base + (size_t)(t + row) * (size_t)stride + (size_t)l * 4;
+                        const BYTE* sp = (const BYTE*)data.Scan0 +
+                                         (ptrdiff_t)(t + row - dy) * data.Stride +
+                                         (size_t)(l - dx) * 4;
+                        for (int col = 0; col < cw; ++col, dst += 4, sp += 4)
                         {
-                            dst[0] = (BYTE)(std::min)(255, (bb * 255 + aa / 2) / aa);
-                            dst[1] = (BYTE)(std::min)(255, (gg * 255 + aa / 2) / aa);
-                            dst[2] = (BYTE)(std::min)(255, (rr * 255 + aa / 2) / aa);
-                            dst[3] = (BYTE)aa;
-                        }
-                        else
-                        {
-                            dst[0] = (BYTE)bb;
-                            dst[1] = (BYTE)gg;
-                            dst[2] = (BYTE)rr;
-                            dst[3] = 255;
+                            const int bb = sp[0], gg = sp[1], rr = sp[2], aa = sp[3];
+                            if (aa <= 1)
+                                continue;
+                            if (aa < 255)
+                            {
+                                dst[0] = (BYTE)(std::min)(255, (bb * 255 + aa / 2) / aa);
+                                dst[1] = (BYTE)(std::min)(255, (gg * 255 + aa / 2) / aa);
+                                dst[2] = (BYTE)(std::min)(255, (rr * 255 + aa / 2) / aa);
+                                dst[3] = (BYTE)aa;
+                            }
+                            else
+                            {
+                                dst[0] = (BYTE)bb;
+                                dst[1] = (BYTE)gg;
+                                dst[2] = (BYTE)rr;
+                                dst[3] = 255;
+                            }
                         }
                     }
                 }
+                bmp.UnlockBits(&data);
+                return true;
             }
-            bmp.UnlockBits(&data);
-            return true;
         }
     }
 
